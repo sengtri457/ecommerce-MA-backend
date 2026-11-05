@@ -52,52 +52,6 @@ Engineered as a high-performance **Modular Monolith**, the system decouples comp
 * Trigram fuzzy search (`pg_trgm`) for typo-tolerant product lookups.
 
 ***
-
-## 🛠️ System Architecture Diagram
-
-```mermaid
-flowchart TD
-    subgraph Clients ["Client Platforms"]
-        Flutter["Flutter Mobile App (Customer & Courier)"]
-        ReactAdmin["React 19 (TSX) Admin Dashboard"]
-    end
-
-    subgraph SupabaseCloud ["Identity & Realtime Hub (Supabase)"]
-        SupaAuth["Supabase Auth (OIDC / JWT)"]
-        SupaRT["Supabase Realtime (WebSocket Broadcast)"]
-        SupaStorage["Supabase Storage (Product Media CDN)"]
-    end
-
-    subgraph SpringBootCore ["Core Backend (Spring Boot 3.x Modular Monolith)"]
-        Security["Spring Security (Supabase JWT Validator)"]
-        CatalogMod["📦 Catalog & Inventory Module"]
-        OrderMod["📦 Order & State Machine Module"]
-        PaymentMod["📦 Bakong KHQR Payment Module"]
-        DispatchMod["📦 PostGIS Dispatch & Telemetry Module"]
-    end
-
-    subgraph Persistence ["Data Tier"]
-        Postgres[("PostgreSQL 16 + PostGIS")]
-    end
-
-    %% Client Auth
-    Flutter & ReactAdmin -->|1. Sign in / Obtain JWT| SupaAuth
-    
-    %% API Requests
-    Flutter & ReactAdmin -->|2. Bearer JWT API Calls| Security
-    Security --> CatalogMod & OrderMod & PaymentMod & DispatchMod
-
-    %% Persistence
-    CatalogMod & OrderMod & PaymentMod & DispatchMod --> Postgres
-
-    %% Realtime Streams
-    Flutter -->|3. Live Courier GPS Stream| SupaRT
-    PaymentMod -->|4. Broadcast Payment Confirmed (Sub-50ms)| SupaRT
-    SupaRT -->|5. Realtime Socket Events| Flutter & ReactAdmin
-```
-
-***
-
 ## 🗄️ Database Entity Relationship (20 Canonical Tables)
 
 The database runs on PostgreSQL 16 with `postgis`, `uuid-ossp`, and `pg_trgm` extensions enabled.
