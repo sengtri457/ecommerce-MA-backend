@@ -17,6 +17,7 @@ public class ErrorResponse {
     private String message;
     private String error;
     private Map<String, String> details;
+    @Builder.Default
     private LocalDateTime timestamp = LocalDateTime.now();
     private String path;
 }
