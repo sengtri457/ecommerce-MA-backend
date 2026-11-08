@@ -23,6 +23,7 @@ public class PaginationResponse<T> {
     private boolean empty;
     private boolean hasNext;
     private boolean hasPrevious;
+    @Builder.Default
     private LocalDateTime timestamp = LocalDateTime.now();
     private T payload;
 }

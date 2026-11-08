@@ -15,6 +15,7 @@ import java.time.LocalDateTime;
 public class SuccessResponse<T> {
     private int statusCode;
     private String message;
+    @Builder.Default
     private LocalDateTime timestamp = LocalDateTime.now();
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private T payload;
