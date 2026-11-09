@@ -1,0 +1,20 @@
+name: Branch Protection Guardrail
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  reject-main:
+    name: Reject Direct Push or PR to Main
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enforce contribution.md Policy
+        run: |
+          echo "::error title=Forbidden Branch Access::Direct pushes and Pull Requests targeting 'main' are strictly forbidden by contribution.md."
+          echo "All development work must branch from and target 'development'."
+          exit 1

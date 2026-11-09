@@ -16,13 +16,13 @@ import java.util.Set;
 /**
  * Converts a validated Supabase JWT into a Spring Security {@link AbstractAuthenticationToken}.
  *
- * <p>Supabase Auth tokens typically store application-level role definitions in:
+ * <p>SECURITY POLICY: In Supabase Auth, {@code user_metadata} is client-writable and MUST NEVER
+ * be trusted for authorization. Roles are strictly extracted from server-managed {@code app_metadata}:
  * <ul>
  *   <li>{@code app_metadata.roles} (Array or String)</li>
- *   <li>{@code user_metadata.role} (String)</li>
+ *   <li>{@code app_metadata.role} (String)</li>
  * </ul>
- * This converter extracts those roles, ensures they carry the standard {@code ROLE_} prefix,
- * and sets the Supabase user UUID (claim {@code sub}) as the principal name.
+ * If no valid server roles exist in {@code app_metadata}, the principal defaults to {@code ROLE_CUSTOMER}.
  */
 @Component
 public class SupabaseJwtAuthenticationConverter implements Converter<Jwt, AbstractAuthenticationToken> {
@@ -55,16 +55,9 @@ public class SupabaseJwtAuthenticationConverter implements Converter<Jwt, Abstra
             }
         }
 
-        // 2. Fallback to user_metadata (user profile claims)
-        Map<String, Object> userMetadata = jwt.getClaim("user_metadata");
-        if (userMetadata != null && userMetadata.containsKey("role")) {
-            Object roleObj = userMetadata.get("role");
-            if (roleObj != null && !roleObj.toString().isBlank()) {
-                authorities.add(toAuthority(roleObj.toString()));
-            }
-        }
+        // 2. Note: user_metadata is deliberately NOT inspected here to prevent client-side privilege escalation.
 
-        // 3. Fallback: authenticated user without custom claims defaults to ROLE_CUSTOMER
+        // 3. Fallback: authenticated user without custom server claims defaults to ROLE_CUSTOMER
         if (authorities.isEmpty()) {
             authorities.add(new SimpleGrantedAuthority(DEFAULT_ROLE));
         }
