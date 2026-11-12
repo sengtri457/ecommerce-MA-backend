@@ -11,7 +11,6 @@ public record SubcategoryRequest(
         @NotNull(message = "Category ID is required.")
         UUID categoryId,
 
-        @NotBlank(message = "Subcategory slug is required.")
         @Size(max = 100, message = "Subcategory slug must not exceed 100 characters.")
         String slug,
 

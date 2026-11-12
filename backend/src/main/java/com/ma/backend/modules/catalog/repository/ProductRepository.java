@@ -26,4 +26,6 @@ public interface ProductRepository
     Optional<Product> findProductDetail(UUID uuidId, boolean isActive);
 
     Page<Product> findByDeletedAtIsNotNull(Pageable pageable);
+
+    boolean existsBySubcategoryId(UUID subcategoryId);
 }

@@ -101,4 +101,9 @@ public class ProductServiceImpl implements ProductService {
     public void removeVariant(UUID id) {
 
     }
+
+    @Override
+    public List<String> getAvailableSizes() {
+        return List.of();
+    }
 }

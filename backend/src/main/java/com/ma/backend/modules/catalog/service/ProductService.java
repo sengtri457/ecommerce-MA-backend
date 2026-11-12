@@ -31,4 +31,7 @@ public interface ProductService {
     ProductVariantResponse addVariant(Integer productId, ProductVariantRequest request);
     ProductVariantResponse updateVariant(UUID id, ProductVariantRequest request);
     void removeVariant(UUID id);
+
+    // Get size
+    List<String> getAvailableSizes();
 }

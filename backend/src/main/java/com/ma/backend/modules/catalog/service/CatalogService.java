@@ -32,7 +32,4 @@ public interface CatalogService {
     void deleteSubcategory(UUID id);
     List<SubcategoryResponse> getSubcategories();
     List<SubcategoryResponse> getSubcategoriesByCategoryId(UUID categoryId);
-
-    // Get size
-    List<String> getAvailableSizes();
 }
