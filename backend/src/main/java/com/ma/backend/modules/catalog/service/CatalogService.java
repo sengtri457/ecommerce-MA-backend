@@ -2,6 +2,7 @@ package com.ma.backend.modules.catalog.service;
 
 import com.ma.backend.modules.catalog.dto.request.CategoryRequest;
 import com.ma.backend.modules.catalog.dto.request.DepartmentRequest;
+import com.ma.backend.modules.catalog.dto.request.ReorderRequest;
 import com.ma.backend.modules.catalog.dto.request.SubcategoryRequest;
 import com.ma.backend.modules.catalog.dto.response.CategoryResponse;
 import com.ma.backend.modules.catalog.dto.response.DepartmentResponse;
@@ -17,6 +18,7 @@ public interface CatalogService {
     DepartmentResponse updateDepartment(UUID id, DepartmentRequest request);
     void deleteDepartment(UUID id);
     List<DepartmentResponse> getDepartments();
+    void reorderDepartments(ReorderRequest request);
 
     // Category
     CategoryResponse createCategory(CategoryRequest request);
@@ -25,6 +27,7 @@ public interface CatalogService {
     CategoryResponse getCategory(UUID id);
     List<CategoryResponse> getCategories();
     List<CategoryResponse> getCategoriesByDepartmentId(UUID departmentId);
+    void reorderCategories(UUID departmentId, ReorderRequest request);
 
     // Subcategory
     SubcategoryResponse createSubcategory(SubcategoryRequest request);

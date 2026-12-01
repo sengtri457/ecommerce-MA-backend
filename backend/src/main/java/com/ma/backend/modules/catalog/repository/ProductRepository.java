@@ -4,11 +4,12 @@ package com.ma.backend.modules.catalog.repository;
 import com.ma.backend.modules.catalog.entity.Product;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
-import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -16,16 +17,35 @@ public interface ProductRepository
         extends JpaRepository<Product, Integer>,
         JpaSpecificationExecutor<Product> {
 
-    @EntityGraph(attributePaths = {"subcategory", "images", "variants"})
     @Query("""
     SELECT p FROM Product p
-    WHERE p.uuidId = :uuidId
+    WHERE p.id = :id
     AND p.deletedAt IS NULL
-    AND p.isActive = :isActive
     """)
-    Optional<Product> findProductDetail(UUID uuidId, boolean isActive);
+    Optional<Product> findProductDetail(Integer id);
 
     Page<Product> findByDeletedAtIsNotNull(Pageable pageable);
 
     boolean existsBySubcategoryId(UUID subcategoryId);
+
+    @Query(value = """
+        SELECT p.*
+        FROM products p
+        JOIN order_items oi ON oi.product_id = p.id
+        JOIN orders o ON o.id = oi.order_id
+        WHERE o.status IN (
+            'PAID',
+            'PROCESSING',
+            'READY_FOR_PICKUP',
+            'DISPATCHED',
+            'OUT_FOR_DELIVERY',
+            'DELIVERED'
+        )
+        AND p.is_active = true
+        AND p.deleted_at IS NULL
+        GROUP BY p.id
+        ORDER BY SUM(oi.quantity) DESC, p.created_at DESC
+        LIMIT :limit
+        """, nativeQuery = true)
+    List<Product> findBestSellingProducts(@Param("limit") int limit);
 }

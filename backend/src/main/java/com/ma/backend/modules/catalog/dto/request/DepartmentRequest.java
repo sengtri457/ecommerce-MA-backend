@@ -13,10 +13,7 @@ public record DepartmentRequest(
         @Size(max = 100, message = "Department name must not exceed 100 characters.")
         String name,
 
-        String iconUrl,
-
-        @PositiveOrZero(message = "Display order must be zero or greater.")
-        Integer displayOrder
+        String iconUrl
 
 ) {
 }

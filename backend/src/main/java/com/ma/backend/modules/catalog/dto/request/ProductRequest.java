@@ -40,9 +40,6 @@ public record ProductRequest(
         Boolean isFeatured,
 
         @Valid
-        List<ProductImageRequest> images,
-
-        @Valid
         List<ProductVariantRequest> variants
 
 ) {}

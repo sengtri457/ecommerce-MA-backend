@@ -12,6 +12,7 @@ public interface DepartmentMapper {
 
     @Mapping(target = "id", ignore = true)
     @Mapping(target = "slug", ignore = true)
+    @Mapping(target = "displayOrder", ignore = true)
     Department toEntity(DepartmentRequest request);
 
     @Mapping(target = "categories", ignore = true)
@@ -19,5 +20,6 @@ public interface DepartmentMapper {
 
     @Mapping(target = "id" , ignore = true)
     @Mapping(target = "slug", ignore = true)
+    @Mapping(target = "displayOrder", ignore = true)
     void updateEntity(DepartmentRequest request, @MappingTarget Department department);
 }

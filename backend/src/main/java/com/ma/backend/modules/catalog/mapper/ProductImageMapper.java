@@ -11,6 +11,7 @@ public interface ProductImageMapper {
 
     @Mapping(target = "id", ignore = true)
     @Mapping(target = "product", ignore = true)
+    @Mapping(target = "displayOrder", ignore = true)
     ProductImage toEntity(ProductImageRequest request);
 
     ProductImageResponse toResponse(ProductImage productImage);

@@ -5,6 +5,7 @@ import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
+import org.hibernate.annotations.SQLRestriction;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -75,12 +76,14 @@ public class Product {
             cascade = CascadeType.ALL,
             orphanRemoval = true
     )
+    @OrderBy("displayOrder ASC")
     private List<ProductImage> images = new ArrayList<>();
 
     @OneToMany(
             mappedBy = "product",
             cascade = {CascadeType.PERSIST, CascadeType.MERGE}
     )
+    @SQLRestriction("deleted_at IS NULL")
     private List<ProductVariant> variants = new ArrayList<>();
 
     @Column(name = "deleted_at")
@@ -110,5 +113,21 @@ public class Product {
     @PreUpdate
     protected void onUpdate() {
         updatedAt = Instant.now();
+    }
+
+    // Helper methods
+    public void addImage(ProductImage image) {
+        images.add(image);
+        image.setProduct(this);
+    }
+
+    public void removeImage(ProductImage image) {
+        images.remove(image);
+        image.setProduct(null);
+    }
+
+    public void addVariant(ProductVariant variant) {
+        variants.add(variant);
+        variant.setProduct(this);
     }
 }
