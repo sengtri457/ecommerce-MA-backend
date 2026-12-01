@@ -5,6 +5,7 @@ import com.ma.backend.common.exception.ResourceNotFoundException;
 import com.ma.backend.common.util.SlugUtils;
 import com.ma.backend.modules.catalog.dto.request.CategoryRequest;
 import com.ma.backend.modules.catalog.dto.request.DepartmentRequest;
+import com.ma.backend.modules.catalog.dto.request.ReorderRequest;
 import com.ma.backend.modules.catalog.dto.request.SubcategoryRequest;
 import com.ma.backend.modules.catalog.dto.response.CategoryResponse;
 import com.ma.backend.modules.catalog.dto.response.DepartmentResponse;
@@ -20,13 +21,12 @@ import com.ma.backend.modules.catalog.repository.DepartmentRepository;
 import com.ma.backend.modules.catalog.repository.ProductRepository;
 import com.ma.backend.modules.catalog.repository.SubcategoryRepository;
 import com.ma.backend.modules.catalog.service.CatalogService;
+import com.ma.backend.modules.catalog.util.DisplayOrderUtil;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.List;
-import java.util.Objects;
-import java.util.UUID;
+import java.util.*;
 
 @Service
 @Transactional(readOnly = true)
@@ -54,6 +54,10 @@ public class CatalogServiceImpl implements CatalogService {
         validateSlug(slug, null);
 
         department.setSlug(slug);
+
+        // Set display order
+        List<Department> departments = departmentRepository.findAllByOrderByDisplayOrderAsc();
+        department.setDisplayOrder(DisplayOrderUtil.nextOrder(departments, Department::getDisplayOrder));
 
         Department created = departmentRepository.save(department);
 
@@ -93,12 +97,29 @@ public class CatalogServiceImpl implements CatalogService {
         }
 
         departmentRepository.delete(existingDepartment);
+
+        // reorder department
+        List<Department> departments = departmentRepository.findAllByOrderByDisplayOrderAsc();
+        DisplayOrderUtil.normalize(departments, Department::setDisplayOrder);
     }
 
     @Override
     public List<DepartmentResponse> getDepartments() {
         List<Department> departments = departmentRepository.findAllByOrderByDisplayOrderAsc();
         return departments.stream().map(departmentMapper::toResponse).toList();
+    }
+
+    @Override
+    @Transactional
+    public void reorderDepartments(ReorderRequest request) {
+        List<Department> departments = departmentRepository.findAllByOrderByDisplayOrderAsc();
+
+        DisplayOrderUtil.reorder(
+                departments,
+                request.orderedIds(),
+                Department::getId,
+                Department::setDisplayOrder
+        );
     }
 
     private void validateSlug(String slug, UUID currentId) {
@@ -131,6 +152,10 @@ public class CatalogServiceImpl implements CatalogService {
         validateCategorySlug(slug, department.getId(), null);
 
         category.setSlug(slug);
+
+        // Set display order
+        List<Category> categories = categoryRepository.findByDepartmentIdOrderByDisplayOrderAsc(department.getId());
+        category.setDisplayOrder(DisplayOrderUtil.nextOrder(categories, Category::getDisplayOrder));
 
         Category created = categoryRepository.save(category);
 
@@ -184,6 +209,13 @@ public class CatalogServiceImpl implements CatalogService {
         }
 
         categoryRepository.delete(category);
+
+        // reorder categories in department
+        List<Category> categories = categoryRepository
+                .findByDepartmentIdOrderByDisplayOrderAsc(
+                        category.getDepartment().getId()
+                );
+        DisplayOrderUtil.normalize(categories, Category::setDisplayOrder);
     }
 
     @Override
@@ -205,6 +237,23 @@ public class CatalogServiceImpl implements CatalogService {
     public List<CategoryResponse> getCategoriesByDepartmentId(UUID departmentId) {
         List<Category> categories = categoryRepository.findByDepartmentIdOrderByDisplayOrderAsc(departmentId);
         return categories.stream().map(categoryMapper::toResponse).toList();
+    }
+
+    @Override
+    public void reorderCategories(UUID departmentId, ReorderRequest request) {
+        departmentRepository.findById(departmentId)
+                .orElseThrow(() ->
+                        new ResourceNotFoundException("Department not found")
+                );
+
+        List<Category> categories = categoryRepository.findByDepartmentIdOrderByDisplayOrderAsc(departmentId);
+
+        DisplayOrderUtil.reorder(
+                categories,
+                request.orderedIds(),
+                Category::getId,
+                Category::setDisplayOrder
+        );
     }
 
     private void validateCategorySlug(String slug, UUID departmentId, UUID currentId) {

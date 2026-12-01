@@ -10,7 +10,6 @@ import java.util.UUID;
 public record ProductResponse(
         Integer id,
         UUID uuidId,
-        UUID subcategoryId,
         String title,
         String brand,
         String description,

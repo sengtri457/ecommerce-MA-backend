@@ -12,23 +12,11 @@ import java.util.UUID;
 
 @Getter
 @Setter
-public class ProductFilterRequest {
-
-    private String searchTerm = "";
-
-    private UUID departmentId;
-    private UUID categoryId;
-    private UUID subcategoryId;
+public class ProductFilterRequest extends BaseProductFilterRequest {
 
     private Boolean isNew = true;
     private Boolean isFeatured;
-
-    @DecimalMin(value = "0.0", message = "Minimum price cannot be negative.")
-    private BigDecimal minPrice = BigDecimal.ZERO;
-
-    @DecimalMin(value = "0.0", message = "Maximum price cannot be negative.")
-    private BigDecimal maxPrice;
-
+    private Boolean active;
     private List<String> sizes = new ArrayList<>();
 }
 

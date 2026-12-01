@@ -21,9 +21,6 @@ public record CategoryRequest(
 
         String imageUrl,
 
-        String iconUrl,
-
-        @PositiveOrZero(message = "Display order must be zero or greater.")
-        Integer displayOrder
+        String iconUrl
 
 ) {}

@@ -14,6 +14,7 @@ public interface CategoryMapper {
 
     @Mapping(target = "slug", ignore = true)
     @Mapping(target = "department", ignore = true)
+    @Mapping(target = "displayOrder", ignore = true)
     Category toEntity(CategoryRequest request);
 
     @Mapping(target = "subcategories", ignore = true)
@@ -22,6 +23,7 @@ public interface CategoryMapper {
     @Mapping(target = "id", ignore = true)
     @Mapping(target = "slug", ignore = true)
     @Mapping(target = "department", ignore = true)
+    @Mapping(target = "displayOrder", ignore = true)
     void toUpdateEntity(CategoryRequest request, @MappingTarget Category category);
 
     CategoryResponse toResponseWithSubcategories(Category category);

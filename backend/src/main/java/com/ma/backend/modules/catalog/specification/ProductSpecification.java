@@ -1,10 +1,11 @@
 package com.ma.backend.modules.catalog.specification;
 
 import com.ma.backend.modules.catalog.entity.Product;
-import io.micrometer.common.util.StringUtils;
 import org.springframework.data.jpa.domain.Specification;
+import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -12,7 +13,7 @@ public class ProductSpecification {
 
     public static Specification<Product> search(String search) {
         return ((root, query, cb) -> {
-            if (StringUtils.isEmpty(search)) {
+            if (!StringUtils.hasText(search)) {
                 return null;
             }
 
@@ -86,9 +87,8 @@ public class ProductSpecification {
     }
 
     public static Specification<Product> notDeleted() {
-        return (root, query, cb) -> {
-            return cb.isNull(root.get("deletedAt"));
-        };
+        return (root, query, cb)
+                -> cb.isNull(root.get("deletedAt"));
     }
 
     public static Specification<Product> hasSizes(List<String> sizes) {
@@ -96,6 +96,8 @@ public class ProductSpecification {
           if (sizes == null || sizes.isEmpty()) {
               return null;
           }
+
+          query.distinct(true);
 
           return root.join("variants").get("size").in(sizes);
         };
@@ -107,7 +109,7 @@ public class ProductSpecification {
                 return null;
             }
 
-            return cb.greaterThanOrEqualTo(root.get("price"), minPrice);
+            return cb.greaterThanOrEqualTo(root.get("basePrice"), minPrice);
         };
     }
 
@@ -115,7 +117,32 @@ public class ProductSpecification {
         return (root, query, cb) -> {
             if (maxPrice == null) return null;
 
-            return cb.lessThanOrEqualTo(root.get("price"), maxPrice);
+            return cb.lessThanOrEqualTo(root.get("basePrice"), maxPrice);
         };
+    }
+
+    public static Specification<Product> fromDeletedDate(Instant from) {
+        return (root, query, cb) -> {
+            if (from == null) {
+                return null;
+            }
+
+            return cb.greaterThanOrEqualTo(root.get("deletedAt"), from);
+        };
+    }
+
+    public static Specification<Product> toDeletedDate(Instant to) {
+        return (root, query, criteriaBuilder) ->  {
+            if (to == null) {
+                return null;
+            }
+
+            return criteriaBuilder.lessThanOrEqualTo(root.get("deletedAt"), to);
+        };
+    }
+
+    public static Specification<Product> hasDeleted() {
+        return (root, query, cb) ->
+             cb.isNotNull(root.get("deletedAt"));
     }
 }
