@@ -20,10 +20,10 @@ class SupabaseJwtAuthenticationConverterTest {
 
     private SupabaseJwtAuthenticationConverter converter;
 
-    @BeforeEach
-    void setUp() {
-        converter = new SupabaseJwtAuthenticationConverter();
-    }
+//    @BeforeEach
+//    void setUp() {
+//        converter = new SupabaseJwtAuthenticationConverter();
+//    }
 
     private Jwt createJwt(Map<String, Object> claims) {
         return new Jwt(
