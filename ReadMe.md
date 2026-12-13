@@ -31,6 +31,10 @@ Spring Boot 4 (Java 21) modular monolith backend with PostgreSQL/PostGIS, Flyway
    - Health: `http://localhost:8080/actuator/health`
    - Scalar API Docs: `http://localhost:8080/scalar`
 
+## Further Documentation
+
+- [Identity Lifecycle & User Provisioning](docs/IDENTITY_AND_USER_PROVISIONING.md)
+
 ## Running Tests (Isolated `test` Profile)
 
 ```powershell

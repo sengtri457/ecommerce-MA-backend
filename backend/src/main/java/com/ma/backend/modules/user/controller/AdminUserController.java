@@ -1,0 +1,67 @@
+package com.ma.backend.modules.user.controller;
+
+import com.ma.backend.common.response.SuccessResponse;
+import com.ma.backend.common.util.ApiResponseUtil;
+import com.ma.backend.modules.user.dto.request.AdminUserRoleUpdateRequest;
+import com.ma.backend.modules.user.dto.request.AdminUserStatusUpdateRequest;
+import com.ma.backend.modules.user.dto.response.UserResponse;
+import com.ma.backend.modules.user.service.UserService;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.UUID;
+
+@RestController
+@RequestMapping("/api/v1/admin/users")
+@RequiredArgsConstructor
+@PreAuthorize("hasRole('ADMIN')")
+public class AdminUserController {
+
+    private final UserService userService;
+
+    @GetMapping("/{userId}")
+    public ResponseEntity<SuccessResponse<UserResponse>> getUserById(
+            @PathVariable UUID userId
+    ) {
+        return ResponseEntity.ok(
+                ApiResponseUtil.success(
+                        "User retrieved successfully",
+                        userService.getUserById(userId)
+                )
+        );
+    }
+
+    @PatchMapping("/{userId}/role")
+    public ResponseEntity<SuccessResponse<UserResponse>> updateUserRole(
+            @PathVariable UUID userId,
+            @Valid @RequestBody AdminUserRoleUpdateRequest request
+    ) {
+        return ResponseEntity.ok(
+                ApiResponseUtil.success(
+                        "User role updated successfully",
+                        userService.updateUserRole(userId, request)
+                )
+        );
+    }
+
+    @PatchMapping("/{userId}/status")
+    public ResponseEntity<SuccessResponse<UserResponse>> updateUserStatus(
+            @PathVariable UUID userId,
+            @Valid @RequestBody AdminUserStatusUpdateRequest request
+    ) {
+        return ResponseEntity.ok(
+                ApiResponseUtil.success(
+                        "User status updated successfully",
+                        userService.updateUserStatus(userId, request)
+                )
+        );
+    }
+}

@@ -1,0 +1,158 @@
+package com.ma.backend.modules.user.service.impl;
+
+import com.ma.backend.common.exception.BadRequestException;
+import com.ma.backend.common.exception.ResourceNotFoundException;
+import com.ma.backend.common.exception.UnauthorizedException;
+import com.ma.backend.modules.user.dto.request.AdminUserRoleUpdateRequest;
+import com.ma.backend.modules.user.dto.request.AdminUserStatusUpdateRequest;
+import com.ma.backend.modules.user.dto.request.UserProfileUpdateRequest;
+import com.ma.backend.modules.user.dto.response.UserResponse;
+import com.ma.backend.modules.user.entity.User;
+import com.ma.backend.modules.user.enums.Role;
+import com.ma.backend.modules.user.mapper.UserMapper;
+import com.ma.backend.modules.user.repository.UserRepository;
+import com.ma.backend.security.service.CurrentUserService;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mapstruct.factory.Mappers;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.util.Optional;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class UserServiceImplTest {
+
+    @Mock
+    private UserRepository userRepository;
+
+    @Mock
+    private CurrentUserService currentUserService;
+
+    private UserServiceImpl userService;
+
+    @BeforeEach
+    void setUp() {
+        UserMapper userMapper = Mappers.getMapper(UserMapper.class);
+        userService = new UserServiceImpl(userRepository, userMapper, currentUserService);
+    }
+
+    @Test
+    void getCurrentUserProfileReturnsActiveUser() {
+        UUID userId = UUID.randomUUID();
+        User user = createUser(userId, Role.ROLE_CUSTOMER, true);
+
+        when(currentUserService.getUserId()).thenReturn(userId);
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+
+        UserResponse response = userService.getCurrentUserProfile();
+        assertEquals(userId, response.getId());
+        assertEquals(Role.ROLE_CUSTOMER, response.getRole());
+        assertTrue(response.isActive());
+    }
+
+    @Test
+    void getCurrentUserProfileRejectsInactiveUser() {
+        UUID userId = UUID.randomUUID();
+        User user = createUser(userId, Role.ROLE_CUSTOMER, false);
+
+        when(currentUserService.getUserId()).thenReturn(userId);
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+
+        assertThrows(UnauthorizedException.class, () -> userService.getCurrentUserProfile());
+    }
+
+    @Test
+    void updateCurrentUserProfileOnlyUpdatesSafeProfileFields() {
+        UUID userId = UUID.randomUUID();
+        User user = createUser(userId, Role.ROLE_CUSTOMER, true);
+
+        UserProfileUpdateRequest request = new UserProfileUpdateRequest();
+        request.setFullName("  Sokha Chan  ");
+        request.setPhoneNumber(" +85599111222 ");
+        request.setAvatarUrl(" https://cdn.example.com/p.png ");
+
+        when(currentUserService.getUserId()).thenReturn(userId);
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        UserResponse response = userService.updateCurrentUserProfile(request);
+        assertEquals("Sokha Chan", response.getFullName());
+        assertEquals("+85599111222", response.getPhoneNumber());
+        assertEquals("https://cdn.example.com/p.png", response.getAvatarUrl());
+        assertEquals(Role.ROLE_CUSTOMER, response.getRole());
+        assertTrue(response.isActive());
+        assertEquals("Member", response.getTier());
+    }
+
+    @Test
+    void updateUserRoleUpdatesTargetAndBlocksSelfDemotion() {
+        UUID adminId = UUID.randomUUID();
+        UUID targetId = UUID.randomUUID();
+        User target = createUser(targetId, Role.ROLE_CUSTOMER, true);
+
+        AdminUserRoleUpdateRequest promoteRequest = new AdminUserRoleUpdateRequest();
+        promoteRequest.setRole(Role.ROLE_COURIER);
+        promoteRequest.setReason("Onboarded courier");
+
+        when(currentUserService.getUserId()).thenReturn(adminId);
+        when(userRepository.findByIdForUpdate(targetId)).thenReturn(Optional.of(target));
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        UserResponse updated = userService.updateUserRole(targetId, promoteRequest);
+        assertEquals(Role.ROLE_COURIER, updated.getRole());
+        verify(userRepository).findByIdForUpdate(targetId);
+
+        AdminUserRoleUpdateRequest selfDemote = new AdminUserRoleUpdateRequest();
+        selfDemote.setRole(Role.ROLE_CUSTOMER);
+        assertThrows(BadRequestException.class, () -> userService.updateUserRole(adminId, selfDemote));
+    }
+
+    @Test
+    void updateUserStatusDeactivatesTargetAndBlocksSelfDeactivation() {
+        UUID adminId = UUID.randomUUID();
+        UUID targetId = UUID.randomUUID();
+        User target = createUser(targetId, Role.ROLE_CUSTOMER, true);
+
+        AdminUserStatusUpdateRequest deactivateRequest = new AdminUserStatusUpdateRequest();
+        deactivateRequest.setActive(false);
+        deactivateRequest.setReason("Account suspension");
+
+        when(currentUserService.getUserId()).thenReturn(adminId);
+        when(userRepository.findByIdForUpdate(targetId)).thenReturn(Optional.of(target));
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        UserResponse updated = userService.updateUserStatus(targetId, deactivateRequest);
+        assertFalse(updated.isActive());
+
+        assertThrows(BadRequestException.class, () -> userService.updateUserStatus(adminId, deactivateRequest));
+    }
+
+    @Test
+    void getUserByIdThrowsNotFoundWhenUnknown() {
+        UUID unknownId = UUID.randomUUID();
+        when(userRepository.findById(unknownId)).thenReturn(Optional.empty());
+
+        assertThrows(ResourceNotFoundException.class, () -> userService.getUserById(unknownId));
+    }
+
+    private User createUser(UUID id, Role role, boolean active) {
+        User user = new User();
+        user.setId(id);
+        user.setEmail("user@test.com");
+        user.setRole(role);
+        user.setActive(active);
+        user.setTier("Member");
+        return user;
+    }
+}

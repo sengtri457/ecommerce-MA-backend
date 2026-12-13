@@ -39,7 +39,7 @@ public class User {
     private Role role = Role.ROLE_CUSTOMER;
 
     @Column(name = "is_active", nullable = false)
-    private boolean isActive = false;
+    private boolean isActive = true;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;

@@ -1,0 +1,133 @@
+package com.ma.backend.modules.user.service.impl;
+
+import com.ma.backend.common.exception.BadRequestException;
+import com.ma.backend.common.exception.ResourceNotFoundException;
+import com.ma.backend.common.exception.UnauthorizedException;
+import com.ma.backend.modules.user.dto.request.AdminUserRoleUpdateRequest;
+import com.ma.backend.modules.user.dto.request.AdminUserStatusUpdateRequest;
+import com.ma.backend.modules.user.dto.request.UserProfileUpdateRequest;
+import com.ma.backend.modules.user.dto.response.UserResponse;
+import com.ma.backend.modules.user.entity.User;
+import com.ma.backend.modules.user.enums.Role;
+import com.ma.backend.modules.user.mapper.UserMapper;
+import com.ma.backend.modules.user.repository.UserRepository;
+import com.ma.backend.modules.user.service.UserService;
+import com.ma.backend.security.service.CurrentUserService;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+
+import java.util.UUID;
+
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class UserServiceImpl implements UserService {
+
+    private final UserRepository userRepository;
+    private final UserMapper userMapper;
+    private final CurrentUserService currentUserService;
+
+    @Override
+    @Transactional(readOnly = true)
+    public UserResponse getCurrentUserProfile() {
+        User user = loadActiveCurrentUser();
+        return userMapper.toResponse(user);
+    }
+
+    @Override
+    @Transactional
+    public UserResponse updateCurrentUserProfile(UserProfileUpdateRequest request) {
+        User user = loadActiveCurrentUser();
+        user.setFullName(normalizeNullable(request.getFullName()));
+        user.setPhoneNumber(normalizeNullable(request.getPhoneNumber()));
+        user.setAvatarUrl(normalizeNullable(request.getAvatarUrl()));
+        return userMapper.toResponse(userRepository.save(user));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public UserResponse getUserById(UUID userId) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found."));
+        return userMapper.toResponse(user);
+    }
+
+    @Override
+    @Transactional
+    public UserResponse updateUserRole(UUID targetUserId, AdminUserRoleUpdateRequest request) {
+        UUID actorId = currentUserService.getUserId();
+        if (targetUserId.equals(actorId) && request.getRole() != Role.ROLE_ADMIN) {
+            throw new BadRequestException("Administrators cannot demote their own account.");
+        }
+
+        User target = userRepository.findByIdForUpdate(targetUserId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found."));
+
+        Role previousRole = target.getRole();
+        target.setRole(request.getRole());
+        User saved = userRepository.save(target);
+
+        log.info(
+                "AUDIT user_role_changed actorId={} targetUserId={} previousRole={} newRole={} reason={}",
+                actorId,
+                targetUserId,
+                previousRole,
+                saved.getRole(),
+                sanitizeAuditReason(request.getReason())
+        );
+
+        return userMapper.toResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public UserResponse updateUserStatus(UUID targetUserId, AdminUserStatusUpdateRequest request) {
+        UUID actorId = currentUserService.getUserId();
+        boolean newActive = Boolean.TRUE.equals(request.getActive());
+        if (targetUserId.equals(actorId) && !newActive) {
+            throw new BadRequestException("Administrators cannot deactivate their own account.");
+        }
+
+        User target = userRepository.findByIdForUpdate(targetUserId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found."));
+
+        boolean previousActive = target.isActive();
+        target.setActive(newActive);
+        User saved = userRepository.save(target);
+
+        log.info(
+                "AUDIT user_status_changed actorId={} targetUserId={} previousActive={} newActive={} reason={}",
+                actorId,
+                targetUserId,
+                previousActive,
+                saved.isActive(),
+                sanitizeAuditReason(request.getReason())
+        );
+
+        return userMapper.toResponse(saved);
+    }
+
+    private User loadActiveCurrentUser() {
+        UUID userId = currentUserService.getUserId();
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found."));
+        if (!user.isActive()) {
+            throw new UnauthorizedException("User account is inactive.");
+        }
+        return user;
+    }
+
+    private String normalizeNullable(String value) {
+        return StringUtils.hasText(value) ? value.trim() : null;
+    }
+
+    private String sanitizeAuditReason(String reason) {
+        if (!StringUtils.hasText(reason)) {
+            return "none";
+        }
+        return reason.replaceAll("[\\r\\n]+", " ").trim();
+    }
+}
