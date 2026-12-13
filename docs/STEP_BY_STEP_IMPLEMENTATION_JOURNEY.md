@@ -1,3 +1,6 @@
+> [!NOTE] Historical document
+> Pre-implementation tri-project playbook retained for historical context. Active backend contracts and delivery backlog live in [API_CONTRACT_AND_DATABASE_SCHEMA.md](API_CONTRACT_AND_DATABASE_SCHEMA.md) and [docs/ecommerce-ma-backend-issue-backlog/README.md](ecommerce-ma-backend-issue-backlog/README.md).
+
 # Step-by-Step Implementation Journey: Tri-Project Execution Playbook
 
 **Target Ecosystem**:

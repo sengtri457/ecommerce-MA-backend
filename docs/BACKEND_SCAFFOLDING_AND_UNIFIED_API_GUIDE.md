@@ -1,3 +1,6 @@
+> [!NOTE] Historical document
+> Superseded as an implementation reference. For active setup, API contracts, identity rules, and schema verification, see [ReadMe.md](../ReadMe.md), [API_CONTRACT_AND_DATABASE_SCHEMA.md](API_CONTRACT_AND_DATABASE_SCHEMA.md), [IDENTITY_AND_USER_PROVISIONING.md](IDENTITY_AND_USER_PROVISIONING.md), and [DATABASE_MIGRATION_AND_CONSTRAINT_VERIFICATION.md](DATABASE_MIGRATION_AND_CONSTRAINT_VERIFICATION.md).
+
 # Unified Backend: Scaffolding, Architecture & API Convergence Guide
 
 **Target Repository**: `ecommerce-MA-backend`  

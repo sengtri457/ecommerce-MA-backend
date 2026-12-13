@@ -43,11 +43,12 @@ The architecture aims to:
 | Lombok | Reduce Java boilerplate | Configured |
 | Springdoc OpenAPI | OpenAPI specification generation | Configured |
 | Scalar | Interactive API documentation | Configured |
-| Spring Boot Actuator | Application monitoring | Planned |
-| MapStruct | Compile-time DTO mapping | Planned |
-| Supabase Auth | Authentication and identity provider | Planned |
+| Spring Boot Actuator | Application monitoring | Configured |
+| MapStruct | Compile-time DTO mapping | In use |
+| Supabase Auth | Authentication and identity provider | Configured (`supabase` profile) |
+| Supabase Storage | Product media upload and deletion | In use |
 | Supabase Realtime | Real-time communication | Planned |
-| PostGIS | Geospatial operations | Planned |
+| PostGIS | Geospatial operations | Configured (Flyway + Hibernate Spatial) |
 | Bakong KHQR | Cambodian payment integration | Planned |
 
 ## Architecture
@@ -362,26 +363,22 @@ The project is currently in its initial infrastructure and security setup phase.
 |---|---|
 | Spring Boot project setup | Completed |
 | PostgreSQL Docker setup | Completed |
-| Application configuration | Completed |
-| Flyway integration | Configured |
+| Application configuration & profiles | Completed |
+| Flyway integration (`V1`–`V1_3`) | Completed |
 | CORS configuration | Configured |
 | Scalar API documentation | Configured |
 | Spring Security configuration | Configured |
-| Temporary HTTP Basic authentication | Configured |
-| In-memory development users | Configured |
+| Development HTTP Basic & Supabase JWT auth | Configured |
 | Custom 401 and 403 handlers | Configured |
 | Method-level security | Enabled |
-| Role-based authorization policies | In progress |
-| Common response and exception handling | In progress |
-| Modular business architecture | Planned |
-| MapStruct integration | Planned |
-| User module | Pending |
-| Supabase authentication | Pending |
-| Product catalog | Pending |
-| Cart and wishlist | Pending |
-| Order management | Pending |
-| Bakong KHQR integration | Pending |
-| Delivery tracking | Pending |
+| User provisioning & profile/admin lifecycle | Completed |
+| Address module | Completed |
+| Product catalog & admin media/variants | Completed |
+| MapStruct integration | In use |
+| Cart and wishlist | Pending (`ECOM-005`) |
+| Order management | Pending (`ECOM-008`) |
+| Bakong KHQR integration | Pending (`ECOM-009`) |
+| Delivery tracking | Pending (`ECOM-011`–`ECOM-013`) |
 
 ## License
 
