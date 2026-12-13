@@ -1,0 +1,248 @@
+package com.ma.backend.modules.order.service.impl;
+
+import com.ma.backend.common.exception.ConflictException;
+import com.ma.backend.common.exception.ResourceNotFoundException;
+import com.ma.backend.modules.catalog.entity.Product;
+import com.ma.backend.modules.catalog.entity.ProductVariant;
+import com.ma.backend.modules.inventory.dto.InventoryReservationSummary;
+import com.ma.backend.modules.inventory.enums.ReservationStatus;
+import com.ma.backend.modules.inventory.service.InventoryReservationService;
+import com.ma.backend.modules.order.dto.request.OrderActionNoteRequest;
+import com.ma.backend.modules.order.dto.request.OrderFilterRequest;
+import com.ma.backend.modules.order.dto.response.OrderDetailResponse;
+import com.ma.backend.modules.order.dto.response.OrderSummaryResponse;
+import com.ma.backend.modules.order.entity.Order;
+import com.ma.backend.modules.order.entity.OrderItem;
+import com.ma.backend.modules.order.entity.OrderStatusHistory;
+import com.ma.backend.modules.order.enums.OrderStatus;
+import com.ma.backend.modules.order.repository.OrderRepository;
+import com.ma.backend.modules.order.repository.OrderStatusHistoryRepository;
+import com.ma.backend.modules.order.service.OrderStatusTransitionPolicy;
+import com.ma.backend.modules.user.entity.User;
+import com.ma.backend.modules.user.enums.Role;
+import com.ma.backend.modules.user.repository.UserRepository;
+import com.ma.backend.security.service.CurrentUserService;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class OrderServiceImplTest {
+
+    @Mock
+    private OrderRepository orderRepository;
+
+    @Mock
+    private OrderStatusHistoryRepository orderStatusHistoryRepository;
+
+    @Mock
+    private UserRepository userRepository;
+
+    @Mock
+    private InventoryReservationService inventoryReservationService;
+
+    @Mock
+    private CurrentUserService currentUserService;
+
+    private OrderServiceImpl orderService;
+
+    @BeforeEach
+    void setUp() {
+        orderService = new OrderServiceImpl(
+                orderRepository,
+                orderStatusHistoryRepository,
+                userRepository,
+                inventoryReservationService,
+                new OrderStatusTransitionPolicy(),
+                currentUserService
+        );
+    }
+
+    @Test
+    void customerOrderListAndDetailEnforceOwnership() {
+        UUID customerId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        UUID otherOrderId = UUID.randomUUID();
+        User customer = user(customerId, Role.ROLE_CUSTOMER);
+        Order order = sampleOrder(orderId, customer, OrderStatus.PAYMENT_PENDING);
+
+        when(currentUserService.getUserId()).thenReturn(customerId);
+        when(userRepository.findById(customerId)).thenReturn(Optional.of(customer));
+        when(orderRepository.findAll(any(Specification.class), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(order), PageRequest.of(0, 20), 1));
+        when(orderRepository.findByIdAndCustomerId(orderId, customerId)).thenReturn(Optional.of(order));
+        when(orderRepository.findByIdAndCustomerId(otherOrderId, customerId)).thenReturn(Optional.empty());
+        when(orderStatusHistoryRepository.findByOrderIdOrderByChangedAtDesc(orderId)).thenReturn(List.of());
+
+        Page<OrderSummaryResponse> page = orderService.getCustomerOrders(new OrderFilterRequest(), PageRequest.of(0, 20));
+        assertEquals(1, page.getTotalElements());
+        assertEquals(orderId, page.getContent().getFirst().getOrderId());
+
+        OrderDetailResponse detail = orderService.getCustomerOrderDetail(orderId);
+        assertEquals(orderId, detail.getOrderId());
+        assertEquals("Cashmere Scarf", detail.getItems().getFirst().getTitle());
+
+        assertThrows(ResourceNotFoundException.class, () -> orderService.getCustomerOrderDetail(otherOrderId));
+    }
+
+    @Test
+    void customerCancelReleasesActiveReservationOnlyWhenPaymentPending() {
+        UUID customerId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        User customer = user(customerId, Role.ROLE_CUSTOMER);
+        Order pendingOrder = sampleOrder(orderId, customer, OrderStatus.PAYMENT_PENDING);
+
+        InventoryReservationSummary activeRes = new InventoryReservationSummary(
+                UUID.randomUUID(), "res-key", orderId, UUID.randomUUID(), 2,
+                ReservationStatus.ACTIVE, Instant.now().plusSeconds(600), null, null, null
+        );
+
+        when(currentUserService.getUserId()).thenReturn(customerId);
+        when(userRepository.findById(customerId)).thenReturn(Optional.of(customer));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(pendingOrder));
+        when(inventoryReservationService.getReservationsByOrderId(orderId)).thenReturn(List.of(activeRes));
+        when(orderRepository.save(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(orderStatusHistoryRepository.findByOrderIdOrderByChangedAtDesc(orderId)).thenReturn(List.of());
+
+        OrderActionNoteRequest note = new OrderActionNoteRequest();
+        note.setNote("Changed my mind");
+        OrderDetailResponse cancelled = orderService.cancelCustomerOrder(orderId, note);
+
+        assertEquals(OrderStatus.CANCELLED, cancelled.getStatus());
+        verify(inventoryReservationService).releaseByOrderId(orderId, "Changed my mind");
+        ArgumentCaptor<OrderStatusHistory> historyCaptor = ArgumentCaptor.forClass(OrderStatusHistory.class);
+        verify(orderStatusHistoryRepository).save(historyCaptor.capture());
+        assertEquals("PAYMENT_PENDING", historyCaptor.getValue().getFromStatus());
+        assertEquals("CANCELLED", historyCaptor.getValue().getToStatus());
+
+        Order paidOrder = sampleOrder(orderId, customer, OrderStatus.PAID);
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(paidOrder));
+        assertThrows(ConflictException.class, () -> orderService.cancelCustomerOrder(orderId, note));
+    }
+
+    @Test
+    void adminTransitionsRecordHistorySetTimestampsAndPreserveSnapshots() {
+        UUID adminId = UUID.randomUUID();
+        UUID customerId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        User admin = user(adminId, Role.ROLE_ADMIN);
+        User customer = user(customerId, Role.ROLE_CUSTOMER);
+        Order order = sampleOrder(orderId, customer, OrderStatus.READY_FOR_PICKUP);
+
+        when(currentUserService.getUserId()).thenReturn(adminId);
+        when(userRepository.findById(adminId)).thenReturn(Optional.of(admin));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(orderRepository.save(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(orderStatusHistoryRepository.findByOrderIdOrderByChangedAtDesc(orderId)).thenReturn(List.of());
+
+        OrderDetailResponse dispatched = orderService.markDispatched(orderId, null);
+        assertEquals(OrderStatus.DISPATCHED, dispatched.getStatus());
+        assertNotNull(dispatched.getDispatchedAt());
+        assertEquals(new BigDecimal("100.00"), dispatched.getSubtotal());
+
+        assertThrows(ConflictException.class, () -> orderService.markDispatched(orderId, null));
+        verify(orderRepository, org.mockito.Mockito.times(1)).save(any(Order.class));
+
+        orderService.markOutForDelivery(orderId, null);
+        OrderDetailResponse delivered = orderService.markDelivered(orderId, null);
+        assertEquals(OrderStatus.DELIVERED, delivered.getStatus());
+        assertNotNull(delivered.getDeliveredAt());
+    }
+
+    @Test
+    void adminCancelLeavesConsumedReservationsCommittedAndMarkPaidConsumesActiveOnes() {
+        UUID adminId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        User admin = user(adminId, Role.ROLE_ADMIN);
+        User customer = user(UUID.randomUUID(), Role.ROLE_CUSTOMER);
+        Order pendingOrder = sampleOrder(orderId, customer, OrderStatus.PAYMENT_PENDING);
+
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(pendingOrder));
+        when(orderRepository.save(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(orderStatusHistoryRepository.findByOrderIdOrderByChangedAtDesc(orderId)).thenReturn(List.of());
+
+        OrderDetailResponse paid = orderService.markOrderPaid(orderId, "KHQR-TX-99", "Bakong confirmed");
+        assertEquals(OrderStatus.PAID, paid.getStatus());
+        assertEquals("KHQR-TX-99", paid.getPaymentTransactionId());
+        verify(inventoryReservationService).consumeByOrderId(orderId);
+
+        InventoryReservationSummary consumedRes = new InventoryReservationSummary(
+                UUID.randomUUID(), "res-key", orderId, UUID.randomUUID(), 2,
+                ReservationStatus.CONSUMED, Instant.now().plusSeconds(600), Instant.now(), null, null
+        );
+        when(currentUserService.getUserId()).thenReturn(adminId);
+        when(userRepository.findById(adminId)).thenReturn(Optional.of(admin));
+        when(inventoryReservationService.getReservationsByOrderId(orderId)).thenReturn(List.of(consumedRes));
+
+        OrderDetailResponse cancelledPaid = orderService.cancelAdminOrder(orderId, null);
+        assertEquals(OrderStatus.CANCELLED, cancelledPaid.getStatus());
+        verify(inventoryReservationService, never()).releaseByOrderId(eq(orderId), any());
+    }
+
+    private User user(UUID id, Role role) {
+        User u = new User();
+        u.setId(id);
+        u.setEmail(role.name().toLowerCase() + "@test.com");
+        u.setRole(role);
+        u.setActive(true);
+        return u;
+    }
+
+    private Order sampleOrder(UUID orderId, User customer, OrderStatus status) {
+        Order order = new Order();
+        order.setId(orderId);
+        order.setOrderNumber("MA-TESTORDER01");
+        order.setCustomer(customer);
+        order.setStatus(status);
+        order.setSubtotal(new BigDecimal("100.00"));
+        order.setShippingFee(new BigDecimal("0.00"));
+        order.setDiscountAmount(new BigDecimal("0.00"));
+        order.setTotalAmount(new BigDecimal("100.00"));
+        order.setRecipientName("Sok Dara");
+        order.setRecipientPhone("+85512345678");
+        order.setShippingStreet("Street 271");
+        order.setShippingCity("Phnom Penh");
+        order.setShippingCountry("Cambodia");
+
+        Product product = new Product();
+        product.setId(10);
+        ProductVariant variant = new ProductVariant();
+        variant.setId(UUID.randomUUID());
+        variant.setSku("MA-SCARF-M");
+
+        OrderItem item = new OrderItem();
+        item.setProduct(product);
+        item.setVariant(variant);
+        item.setSnapshotTitle("Cashmere Scarf");
+        item.setSnapshotBrand("MA");
+        item.setSnapshotColor("Noir");
+        item.setSnapshotSize("M");
+        item.setSnapshotUnitPrice(new BigDecimal("50.00"));
+        item.setQuantity(2);
+        order.addItem(item);
+        return order;
+    }
+}

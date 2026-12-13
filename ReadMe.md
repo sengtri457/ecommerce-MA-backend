@@ -37,6 +37,7 @@ Spring Boot 4 (Java 21) modular monolith backend with PostgreSQL/PostGIS, Flyway
 - [Identity Lifecycle & User Provisioning](docs/IDENTITY_AND_USER_PROVISIONING.md)
 - [Database Migration & Constraint Verification](docs/DATABASE_MIGRATION_AND_CONSTRAINT_VERIFICATION.md)
 - [Inventory Reservation & Concurrency Architecture](docs/INVENTORY_RESERVATION_ARCHITECTURE.md)
+- [Order Lifecycle & State Machine](docs/ORDER_LIFECYCLE_STATE_MACHINE.md)
 
 ## Running Tests (Isolated `test` Profile)
 
