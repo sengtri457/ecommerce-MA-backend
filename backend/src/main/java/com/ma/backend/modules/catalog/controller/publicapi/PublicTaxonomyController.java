@@ -20,7 +20,6 @@ public class PublicTaxonomyController {
 
     private final CatalogService catalogService;
 
-    // DEPARTMENTS
     @GetMapping("/departments")
     public ResponseEntity<SuccessResponse<List<DepartmentResponse>>> getDepartments() {
         return ResponseEntity.ok(
@@ -35,7 +34,6 @@ public class PublicTaxonomyController {
 
 
 
-    // CATEGORIES
     @GetMapping("/categories")
     public ResponseEntity<SuccessResponse<List<CategoryResponse>>> getCategories() {
         return ResponseEntity.ok(
@@ -75,7 +73,6 @@ public class PublicTaxonomyController {
 
 
 
-    // SUBCATEGORIES
     @GetMapping("/subcategories")
     public ResponseEntity<SuccessResponse<List<SubcategoryResponse>>> getSubcategories() {
         return ResponseEntity.ok(

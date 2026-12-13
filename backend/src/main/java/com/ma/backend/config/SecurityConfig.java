@@ -46,9 +46,7 @@ public class SecurityConfig {
                                 "/actuator/health",
                                 "/actuator/info"
                         ).permitAll()
-                        // Admin endpoints: ADMIN only can access it
                         .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
-                        // Public catalog GET endpoints: EVERYONE can access it
                         .requestMatchers(HttpMethod.GET,"/api/v1/catalog/**").permitAll()
                         .anyRequest().authenticated()
                 )
@@ -57,7 +55,6 @@ public class SecurityConfig {
                         .accessDeniedHandler(customAccessDeniedHandler)
                 );
 
-        // Switch between Supabase OAuth2 JWT Verification and Local In-Memory Basic Auth
         if ("supabase-jwt".equalsIgnoreCase(securityMode)) {
             http.oauth2ResourceServer(oauth2 -> oauth2
                     .jwt(jwt -> jwt.jwtAuthenticationConverter(supabaseJwtAuthenticationConverter))

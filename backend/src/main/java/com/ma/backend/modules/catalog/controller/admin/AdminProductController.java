@@ -29,7 +29,6 @@ public class AdminProductController {
 
     private final ProductService productService;
 
-    // PRODUCTS
     @GetMapping("/products")
     public ResponseEntity<PaginationResponse<List<ProductResponse>>> getProducts(
             @Valid @ModelAttribute ProductFilterRequest filter,
@@ -140,7 +139,6 @@ public class AdminProductController {
         );
     }
 
-    // PRODUCT IMAGES
     @PostMapping(value = "/products/{productId}/images", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<SuccessResponse<List<ProductImageResponse>>> addImages(
             @PathVariable Integer productId,
@@ -172,7 +170,6 @@ public class AdminProductController {
         return ResponseEntity.noContent().build();
     }
 
-    // PRODUCT VARIANTS
     @PostMapping("/products/{productId}/variants")
     public ResponseEntity<SuccessResponse<ProductVariantResponse>> addVariant(
             @PathVariable Integer productId,

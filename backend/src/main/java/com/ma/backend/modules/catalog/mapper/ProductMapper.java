@@ -19,7 +19,6 @@ import org.mapstruct.MappingTarget;
 )
 public interface ProductMapper {
 
-    // Request -> Entity
     @Mapping(target = "id", ignore = true)
     @Mapping(target = "uuidId", ignore = true)
     @Mapping(target = "subcategory", ignore = true)
@@ -49,12 +48,11 @@ public interface ProductMapper {
     void updateEntity(ProductRequest request, @MappingTarget Product product);
 
 
-    // Entity -> Response (Product listing)
+    // Omit variants for product listing responses.
     @Mapping(target = "variants", ignore = true)
     ProductResponse toResponse(Product product);
 
 
-    // Entity -> Response (Product detail)
     ProductResponse toDetailResponse(Product product);
 
     @Mapping(target = "thumbnailUrl",

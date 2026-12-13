@@ -42,20 +42,17 @@ public class CatalogServiceImpl implements CatalogService {
     private final CategoryMapper categoryMapper;
     private final SubcategoryMapper subcategoryMapper;
 
-    // DEPARTMENT SERVICE
     @Override
     @Transactional
     public DepartmentResponse createDepartment(DepartmentRequest request) {
 
         Department department = departmentMapper.toEntity(request);
 
-        // validate slug before create department
         String slug = SlugUtils.generate(request.name(), request.slug());
         validateSlug(slug, null);
 
         department.setSlug(slug);
 
-        // Set display order
         List<Department> departments = departmentRepository.findAllByOrderByDisplayOrderAsc();
         department.setDisplayOrder(DisplayOrderUtil.nextOrder(departments, Department::getDisplayOrder));
 
@@ -91,14 +88,12 @@ public class CatalogServiceImpl implements CatalogService {
                 () -> new ResourceNotFoundException("Department with id: " + id + " not found")
         );
 
-        // Check whether this department has categories before deleting
         if (categoryRepository.existsByDepartmentId(existingDepartment.getId())) {
             throw new ConflictException("Cannot delete a department that still contains categories.");
         }
 
         departmentRepository.delete(existingDepartment);
 
-        // reorder department
         List<Department> departments = departmentRepository.findAllByOrderByDisplayOrderAsc();
         DisplayOrderUtil.normalize(departments, Department::setDisplayOrder);
     }
@@ -136,7 +131,6 @@ public class CatalogServiceImpl implements CatalogService {
 
 
 
-    // CATEGORY SERVICE
     @Override
     @Transactional
     public CategoryResponse createCategory(CategoryRequest request) {
@@ -153,7 +147,6 @@ public class CatalogServiceImpl implements CatalogService {
 
         category.setSlug(slug);
 
-        // Set display order
         List<Category> categories = categoryRepository.findByDepartmentIdOrderByDisplayOrderAsc(department.getId());
         category.setDisplayOrder(DisplayOrderUtil.nextOrder(categories, Category::getDisplayOrder));
 
@@ -172,7 +165,6 @@ public class CatalogServiceImpl implements CatalogService {
 
         categoryMapper.toUpdateEntity(request, existingCategory);
 
-        // change department
         if (
                 !Objects.equals(
                         request.departmentId(),
@@ -203,14 +195,12 @@ public class CatalogServiceImpl implements CatalogService {
                 () -> new ResourceNotFoundException("Category with id: " + id + " not found")
         );
 
-        // validate subcategory
         if (subcategoryRepository.existsByCategoryId(category.getId())) {
             throw new ConflictException("Cannot delete a category that still contains subcategories.");
         }
 
         categoryRepository.delete(category);
 
-        // reorder categories in department
         List<Category> categories = categoryRepository
                 .findByDepartmentIdOrderByDisplayOrderAsc(
                         category.getDepartment().getId()
@@ -269,7 +259,6 @@ public class CatalogServiceImpl implements CatalogService {
 
 
 
-    // SUBCATEGORY SERVICE
     @Override
     @Transactional
     public SubcategoryResponse createSubcategory(SubcategoryRequest request) {
@@ -297,7 +286,6 @@ public class CatalogServiceImpl implements CatalogService {
         );
         subcategoryMapper.toUpdateEntity(request, existingSubcategory);
 
-        // Check if change category then update
         if (
                 !Objects.equals(
                         request.categoryId(),
@@ -333,7 +321,6 @@ public class CatalogServiceImpl implements CatalogService {
                 () -> new ResourceNotFoundException("Subcategory with id: " + id + " not found")
         );
 
-        // check if it contains products
         if (productRepository.existsBySubcategoryId(id)) {
             throw new ConflictException("Cannot delete a subcategory that still contains products.");
         }

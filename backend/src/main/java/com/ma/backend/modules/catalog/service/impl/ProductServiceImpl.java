@@ -74,7 +74,6 @@ public class ProductServiceImpl implements ProductService {
 
         Product product = productMapper.toEntity(request);
         product.setSubcategory(subcategory);
-        // Calculate base price based on original price and discount percentage.
         product.setBasePrice(calculateBasePrice(
                 request.originalPrice(),
                 request.discountPercent())
@@ -82,7 +81,6 @@ public class ProductServiceImpl implements ProductService {
 
         product = productRepository.save(product);
 
-        // Add Variants
         if (request.variants() != null) {
             for (ProductVariantRequest variantRequest : request.variants()) {
                 ProductVariant productVariant = productVariantMapper.toEntity(variantRequest);
@@ -90,7 +88,6 @@ public class ProductServiceImpl implements ProductService {
             }
         }
 
-        // Upload multiple image
         List<StoredObject> storedObjects = new ArrayList<>();
         try {
             List<ProductImage> productImages = uploadImages(
@@ -100,7 +97,6 @@ public class ProductServiceImpl implements ProductService {
                     1
             );
 
-            // Maintain the JPA relationship.
             productImages.forEach(product::addImage);
             product = productRepository.save(product);
 
@@ -119,13 +115,11 @@ public class ProductServiceImpl implements ProductService {
         );
 
         productMapper.updateEntity(request, product);
-        // Calculate base price based on original price and discount percentage.
         product.setBasePrice(calculateBasePrice(
                 request.originalPrice(),
                 request.discountPercent())
         );
 
-        // if there is new subcategory update it else no
         if (!Objects.equals(
                 request.subcategoryId(),
                 product.getSubcategory().getId()
@@ -168,7 +162,7 @@ public class ProductServiceImpl implements ProductService {
                 () -> new ResourceNotFoundException("Product not found.")
         );
 
-        // check if public access because regular customer or guest should see inactive product
+        // Hide inactive products from public callers by returning 404.
         if (publicAccess && !product.getIsActive()) {
             throw new ResourceNotFoundException("Product not found.");
         }
@@ -194,10 +188,8 @@ public class ProductServiceImpl implements ProductService {
                 .and(ProductSpecification.hasSizes(filter.getSizes()));
 
         if (publicAccess) {
-            // Public access: give active product only
             specification = specification.and(ProductSpecification.isActive(true));
         } else {
-            // Admin: give filter options
             specification = specification.and(ProductSpecification.isActive(filter.getActive()));
         }
 
@@ -207,7 +199,6 @@ public class ProductServiceImpl implements ProductService {
     @Override
     public DepartmentProductResponse getProductsByDepartmentId(UUID departmentId, int limit) {
 
-        // Specifications
         Specification<Product> specification = Specification
                 .where(ProductSpecification.notDeleted())
                 .and(ProductSpecification.hasDepartment(departmentId))
@@ -216,13 +207,11 @@ public class ProductServiceImpl implements ProductService {
         Specification<Product> newSpec = specification.and(ProductSpecification.isNew(true));
         Specification<Product> trendingSpec = specification.and(ProductSpecification.isFeatured(true));
 
-        // Default limit is 4, and can increase limit for mobile and website
         Pageable pageable = PageRequest.of(
                 0, limit,
                 Sort.by(Sort.Direction.DESC, "createdAt")
         );
 
-        // New product
         List<Product> newProducts = productRepository.findAll(newSpec, pageable).getContent();
         List<Product> trendingProducts = productRepository.findAll(trendingSpec, pageable).getContent();
 
@@ -234,13 +223,11 @@ public class ProductServiceImpl implements ProductService {
 
     @Override
     public HomePageProductResponse getProductsForHomepage(int limit) {
-        // Specifications
         Specification<Product> baseSpec = Specification
                 .where(ProductSpecification.notDeleted())
                 .and(ProductSpecification.isActive(true));
         Specification<Product> exclusiveSpec = baseSpec.and(ProductSpecification.isFeatured(true));
 
-        // Default limit is 4, and can increase limit for mobile and website
         Pageable pageable = PageRequest.of(
                 0, limit,
                 Sort.by(Sort.Direction.DESC, "createdAt")
@@ -271,7 +258,6 @@ public class ProductServiceImpl implements ProductService {
                 .divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
     }
 
-    // Fill products to the requested limit using eligible fallback products.
     private List<Product> fillProducts(
             List<Product> products,
             int limit,
@@ -307,7 +293,6 @@ public class ProductServiceImpl implements ProductService {
 
 
 
-    // PRODUCT IMAGES
     @Override
     @Transactional
     public List<ProductImageResponse> addImages(Integer productId, List<MultipartFile> images) {
@@ -315,7 +300,6 @@ public class ProductServiceImpl implements ProductService {
                 () -> new ResourceNotFoundException("Product not found.")
         );
 
-        // Upload image
         List<StoredObject> storedObjects = new ArrayList<>();
         try {
             List<ProductImage> productImages = uploadImages(
@@ -353,7 +337,6 @@ public class ProductServiceImpl implements ProductService {
 
         productImageRepository.delete(image);
 
-        // Reorder product images
         List<ProductImage> images = productImageRepository
                 .findByProductIdOrderByDisplayOrderAsc(
                         image.getProduct().getId()
@@ -425,7 +408,6 @@ public class ProductServiceImpl implements ProductService {
             throw new ConflictException("Variant with the same color and size already exists for this product.");
         }
 
-        // cannot update in case product is deleted or inactive
         getActiveProduct(variant.getProduct().getId());
 
         productVariantMapper.updateEntity(request, variant);
@@ -441,7 +423,6 @@ public class ProductServiceImpl implements ProductService {
                 () -> new ResourceNotFoundException("Product variant not found.")
         );
 
-        // cannot update in case product is deleted or inactive
         getActiveProduct(variant.getProduct().getId());
 
         int updatedStock = variant.getStockQuantity() + request.quantity();
@@ -460,7 +441,6 @@ public class ProductServiceImpl implements ProductService {
                 () -> new ResourceNotFoundException("Product variant not found.")
         );
 
-        // cannot update in case product is deleted or inactive
         getActiveProduct(variant.getProduct().getId());
 
         variant.setIsActive(false);
@@ -490,7 +470,6 @@ public class ProductServiceImpl implements ProductService {
             throw new ResourceNotFoundException("Product variant not found.");
         }
 
-        // cannot update in case product is deleted or inactive
         getActiveProduct(variant.getProduct().getId());
 
         variant.setIsActive(true);
@@ -653,12 +632,10 @@ public class ProductServiceImpl implements ProductService {
         productRepository.delete(product);
         productRepository.flush();
 
-        // Delete product images from Supabase Storage
         cleanupProductImages(imageUrls);
     }
 
 
-    // upload image
     private List<ProductImage> uploadImages(
             Product product,
             List<MultipartFile> images,
@@ -690,7 +667,6 @@ public class ProductServiceImpl implements ProductService {
         return productImages;
     }
 
-    // clean up file
     private void cleanupUploadFiles(List<StoredObject> uploadedFiles) {
         for (StoredObject storedObject : uploadedFiles) {
             try {
@@ -709,7 +685,6 @@ public class ProductServiceImpl implements ProductService {
         }
     }
 
-    // Clean up existing product images from Supabase Storage
     private void cleanupProductImages(List<String> imageUrls) {
 
         for (String imageUrl : imageUrls) {

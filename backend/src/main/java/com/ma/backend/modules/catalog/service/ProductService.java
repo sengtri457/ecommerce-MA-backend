@@ -10,7 +10,6 @@ import java.util.List;
 import java.util.UUID;
 
 public interface ProductService {
-    // Product
     ProductResponse createProduct(ProductRequest request, List<MultipartFile> images);
     ProductResponse updateProduct(Integer id, ProductRequest request);
     void updateProductStatus(Integer id, boolean isActive);
@@ -20,12 +19,10 @@ public interface ProductService {
     DepartmentProductResponse getProductsByDepartmentId(UUID departmentId, int size);
     HomePageProductResponse getProductsForHomepage(int size);
 
-    // ProductImage
     List<ProductImageResponse> addImages(Integer productId, List<MultipartFile> images);
     void removeImage(UUID id);
     void reorderProductImages(Integer productId, ReorderRequest request);
 
-    // ProductVariant
     ProductVariantResponse addVariant(Integer productId, ProductVariantRequest request);
     ProductVariantResponse updateVariant(UUID id, UpdateProductVariantRequest request);
     void adjustStock(UUID variantId, StockAdjustmentRequest request);
@@ -36,7 +33,6 @@ public interface ProductService {
     void hardDeleteVariant(UUID variantId);
     DeletedCountResponse clearDeletedVariants();
 
-    // Get size
     List<String> getAvailableSizes();
 
     Page<AdminDeletedProductResponse> getDeletedProducts(AdminDeletedProductFilterRequest filter, Pageable pageable);

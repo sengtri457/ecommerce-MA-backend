@@ -33,7 +33,7 @@ public class UserAddressServiceImpl implements UserAddressService {
     @Transactional
     public AddressResponse createAddress(AddressRequest request) {
 
-        // find user and lock to prevent concurrent modification of shared data
+        // Lock the user row to serialize concurrent default-address updates.
         UUID userId = currentUserService.getUserId();
         User user = userRepository.findByIdForUpdate(userId).orElseThrow(
                 () -> new ResourceNotFoundException("User not found.")
@@ -42,7 +42,6 @@ public class UserAddressServiceImpl implements UserAddressService {
         UserAddress address = addressMapper.toEntity(request);
         address.setUser(user);
 
-        // in case first address auto set as default address
         boolean isFirstAddress = userAddressRepository.countByUserId(userId) == 0;
         boolean isDefaultAddress = Boolean.TRUE.equals(request.getIsDefault());
         if (isFirstAddress || isDefaultAddress) {
@@ -91,7 +90,6 @@ public class UserAddressServiceImpl implements UserAddressService {
     @Override
     @Transactional
     public void deleteAddress(UUID addressId) {
-        // find address with check user ownership
         UserAddress existingAddress = userAddressRepository.findByIdAndUserId(
                 addressId,
                 currentUserService.getUserId()).orElseThrow(
@@ -113,7 +111,6 @@ public class UserAddressServiceImpl implements UserAddressService {
 
         UUID userId = currentUserService.getUserId();
 
-        // Lock user first
         userRepository.findByIdForUpdate(userId)
                 .orElseThrow(() ->
                         new ResourceNotFoundException("User not found."));

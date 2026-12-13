@@ -13,14 +13,12 @@ import java.util.UUID;
 
 public interface CatalogService {
 
-    // Department
     DepartmentResponse createDepartment(DepartmentRequest request);
     DepartmentResponse updateDepartment(UUID id, DepartmentRequest request);
     void deleteDepartment(UUID id);
     List<DepartmentResponse> getDepartments();
     void reorderDepartments(ReorderRequest request);
 
-    // Category
     CategoryResponse createCategory(CategoryRequest request);
     CategoryResponse updateCategory(UUID id, CategoryRequest request);
     void deleteCategory(UUID id);
@@ -29,7 +27,6 @@ public interface CatalogService {
     List<CategoryResponse> getCategoriesByDepartmentId(UUID departmentId);
     void reorderCategories(UUID departmentId, ReorderRequest request);
 
-    // Subcategory
     SubcategoryResponse createSubcategory(SubcategoryRequest request);
     SubcategoryResponse updateSubcategory(UUID id, SubcategoryRequest request);
     void deleteSubcategory(UUID id);

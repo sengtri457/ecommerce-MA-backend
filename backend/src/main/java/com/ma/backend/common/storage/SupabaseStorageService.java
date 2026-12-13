@@ -28,7 +28,6 @@ public class SupabaseStorageService implements StorageService {
     @Override
     public StoredObject upload(String bucket, String folder, MultipartFile file) {
         try {
-            // Validate the file before reading its contents
             if (file == null || file.isEmpty()) {
                 throw new IllegalArgumentException("Image cannot be empty.");
             }
@@ -41,15 +40,12 @@ public class SupabaseStorageService implements StorageService {
 
             byte[] bytes = file.getBytes();
 
-            // Detect actual image format from its file signature
             String contentType = detectContentType(bytes);
             String extension = getExtension(contentType);
 
-            // Generate a unique filename
             String filename = UUID.randomUUID() + "." + extension;
             String objectPath = folder + "/" + filename;
 
-            // Upload to Supabase Storage
             URI uploadUri = buildObjectUri(bucket, objectPath);
 
             supabaseRestClient.post()
@@ -61,7 +57,6 @@ public class SupabaseStorageService implements StorageService {
                     .retrieve()
                     .toBodilessEntity();
 
-            // Return storage information to the caller
             String publicUrl = buildPublicUrl(bucket, objectPath);
 
             return new StoredObject(

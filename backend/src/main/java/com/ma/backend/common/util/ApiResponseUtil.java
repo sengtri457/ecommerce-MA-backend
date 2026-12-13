@@ -13,7 +13,6 @@ import java.util.Map;
 
 @NoArgsConstructor
 public class ApiResponseUtil {
-    // Success responses
     public static <T> SuccessResponse<T> success(
             HttpStatus status, String message, T payload) {
 
@@ -39,7 +38,6 @@ public class ApiResponseUtil {
         return success(HttpStatus.OK, message, payload);
     }
 
-    // Pagination response
     public static <T> PaginationResponse<List<T>> pagination(
             HttpStatus status, String message, Page<T> page) {
 
@@ -68,7 +66,6 @@ public class ApiResponseUtil {
         return pagination("Fetched successfully", page);
     }
 
-    // Error responses
     public static ErrorResponse error(
             HttpStatus status,
             String error,

@@ -12,8 +12,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.provisioning.InMemoryUserDetailsManager;
 
 /**
- * For development only.
- * Create in memery user for testing
+ * Development-only in-memory users for dev-basic authentication.
  */
 @Configuration
 public class DevUserConfig {
