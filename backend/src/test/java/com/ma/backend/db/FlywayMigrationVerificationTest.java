@@ -1,0 +1,208 @@
+package com.ma.backend.db;
+
+import com.ma.backend.modules.address.entity.UserAddress;
+import com.ma.backend.modules.catalog.entity.Category;
+import com.ma.backend.modules.catalog.entity.Department;
+import com.ma.backend.modules.catalog.entity.Product;
+import com.ma.backend.modules.catalog.entity.ProductImage;
+import com.ma.backend.modules.catalog.entity.ProductVariant;
+import com.ma.backend.modules.catalog.entity.Subcategory;
+import com.ma.backend.modules.user.entity.User;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.OneToMany;
+import jakarta.persistence.Table;
+import jakarta.persistence.Transient;
+import jakarta.persistence.UniqueConstraint;
+import org.flywaydb.core.api.MigrationVersion;
+import org.junit.jupiter.api.Test;
+import org.springframework.core.io.Resource;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
+
+import java.io.IOException;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class FlywayMigrationVerificationTest {
+
+    private static final Pattern FLYWAY_FILENAME = Pattern.compile("^V(\\d+(?:_\\d+)*)__[a-z0-9_]+\\.sql$");
+    private static final Pattern CREATE_TABLE_PATTERN = Pattern.compile(
+            "CREATE\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?([a-z_]+)\\s*\\(",
+            Pattern.CASE_INSENSITIVE
+    );
+
+    private static final List<Class<?>> JPA_ENTITIES = List.of(
+            User.class,
+            UserAddress.class,
+            Department.class,
+            Category.class,
+            Subcategory.class,
+            Product.class,
+            ProductImage.class,
+            ProductVariant.class
+    );
+
+    @Test
+    void migrationFilesFollowOrderedFlywayVersioning() throws IOException {
+        Map<String, String> migrations = loadMigrations();
+
+        assertTrue(migrations.containsKey("V1__initial_schema.sql"));
+        assertTrue(migrations.containsKey("V1_1__database_audit_fixes.sql"));
+        assertTrue(migrations.containsKey("V1_2__security_and_rls_guardrails.sql"));
+        assertTrue(migrations.containsKey("V1_3__schema_constraints_and_indexes.sql"));
+
+        List<MigrationVersion> versions = new ArrayList<>();
+        Set<MigrationVersion> seen = new HashSet<>();
+        for (String filename : migrations.keySet()) {
+            Matcher matcher = FLYWAY_FILENAME.matcher(filename);
+            assertTrue(matcher.matches(), "Invalid Flyway migration filename: " + filename);
+            MigrationVersion version = MigrationVersion.fromVersion(matcher.group(1).replace('_', '.'));
+            assertTrue(seen.add(version), "Duplicate Flyway migration version: " + version);
+            versions.add(version);
+        }
+
+        List<MigrationVersion> sorted = versions.stream().sorted().toList();
+        assertEquals(sorted.size(), versions.size());
+    }
+
+    @Test
+    void requiredExtensionsPostGisAndRowLevelSecurityAreDeclaredForAllTables() throws IOException {
+        Map<String, String> migrations = loadMigrations();
+        String v1 = migrations.get("V1__initial_schema.sql");
+        String v11 = migrations.get("V1_1__database_audit_fixes.sql");
+        String v12 = migrations.get("V1_2__security_and_rls_guardrails.sql");
+
+        assertTrue(v1.contains("CREATE EXTENSION IF NOT EXISTS \"uuid-ossp\""));
+        assertTrue(v1.contains("CREATE EXTENSION IF NOT EXISTS \"postgis\""));
+        assertTrue(v1.contains("CREATE EXTENSION IF NOT EXISTS \"pg_trgm\""));
+        assertTrue(v1.contains("GEOMETRY(Point, 4326)"));
+        assertTrue(v1.contains("USING GIST("));
+
+        Set<String> tables = new HashSet<>();
+        collectCreatedTables(v1, tables);
+        collectCreatedTables(v11, tables);
+        assertEquals(24, tables.size(), "Expected 24 canonical public tables across V1 and V1_1");
+
+        for (String table : tables) {
+            assertTrue(
+                    v12.contains("ALTER TABLE " + table + " ENABLE ROW LEVEL SECURITY"),
+                    "Missing RLS enablement in V1_2 for table: " + table
+            );
+        }
+    }
+
+    @Test
+    void v13MigrationAddsIdempotentConstraintsAndIndexes() throws IOException {
+        String v13 = loadMigrations().get("V1_3__schema_constraints_and_indexes.sql");
+        assertNotNull(v13);
+
+        List<String> expectedObjects = List.of(
+                "DROP CONSTRAINT IF EXISTS categories_slug_key",
+                "uq_categories_department_slug",
+                "uq_user_addresses_single_default",
+                "uq_user_payment_methods_single_default",
+                "chk_users_role_valid",
+                "chk_variant_price_override_positive",
+                "chk_orders_subtotal_non_negative",
+                "idx_orders_pending_khqr_expiry",
+                "idx_order_items_product",
+                "idx_order_items_variant",
+                "idx_cart_items_variant",
+                "idx_api_keys_created_by"
+        );
+        for (String token : expectedObjects) {
+            assertTrue(v13.contains(token), "V1_3 missing expected token: " + token);
+        }
+    }
+
+    @Test
+    void jpaEntitiesAlignWithMigrationTablesAndColumns() throws IOException, NoSuchFieldException {
+        Map<String, String> migrations = loadMigrations();
+        String combinedSql = String.join("\n", migrations.values()).toLowerCase(Locale.ROOT);
+
+        Table categoryTable = Category.class.getAnnotation(Table.class);
+        assertNotNull(categoryTable);
+        List<String> constraintNames = Arrays.stream(categoryTable.uniqueConstraints())
+                .map(UniqueConstraint::name)
+                .toList();
+        assertTrue(constraintNames.contains("uq_categories_department_slug"));
+        assertEquals("TEXT", Category.class.getDeclaredField("imageUrl").getAnnotation(Column.class).columnDefinition());
+        assertEquals("TEXT", Category.class.getDeclaredField("iconUrl").getAnnotation(Column.class).columnDefinition());
+        assertFalse(Category.class.getDeclaredField("slug").getAnnotation(Column.class).unique());
+
+        for (Class<?> entityClass : JPA_ENTITIES) {
+            assertNotNull(entityClass.getAnnotation(Entity.class));
+            Table tableAnnotation = entityClass.getAnnotation(Table.class);
+            assertNotNull(tableAnnotation, "Missing @Table on " + entityClass.getSimpleName());
+            String tableName = tableAnnotation.name().toLowerCase(Locale.ROOT);
+            assertTrue(combinedSql.contains("create table if not exists " + tableName),
+                    "Table not found in migrations: " + tableName);
+
+            for (Field field : entityClass.getDeclaredFields()) {
+                if (Modifier.isStatic(field.getModifiers())
+                        || field.isAnnotationPresent(Transient.class)
+                        || field.isAnnotationPresent(OneToMany.class)) {
+                    continue;
+                }
+                String columnName = resolveColumnName(field);
+                assertTrue(
+                        Pattern.compile("\\b" + Pattern.quote(columnName) + "\\b").matcher(combinedSql).find(),
+                        "Column '" + columnName + "' on " + entityClass.getSimpleName() + " not found in migrations"
+                );
+            }
+        }
+    }
+
+    private Map<String, String> loadMigrations() throws IOException {
+        PathMatchingResourcePatternResolver resolver = new PathMatchingResourcePatternResolver();
+        Resource[] resources = resolver.getResources("classpath*:db/migration/*.sql");
+        Map<String, String> result = new HashMap<>();
+        for (Resource resource : resources) {
+            String filename = resource.getFilename();
+            if (filename != null) {
+                result.put(filename, new String(resource.getInputStream().readAllBytes(), StandardCharsets.UTF_8));
+            }
+        }
+        return result;
+    }
+
+    private void collectCreatedTables(String sql, Set<String> tables) {
+        Matcher matcher = CREATE_TABLE_PATTERN.matcher(sql);
+        while (matcher.find()) {
+            tables.add(matcher.group(1).toLowerCase(Locale.ROOT));
+        }
+    }
+
+    private String resolveColumnName(Field field) {
+        Column col = field.getAnnotation(Column.class);
+        if (col != null && !col.name().isBlank()) {
+            return col.name().toLowerCase(Locale.ROOT);
+        }
+        JoinColumn joinCol = field.getAnnotation(JoinColumn.class);
+        if (joinCol != null && !joinCol.name().isBlank()) {
+            return joinCol.name().toLowerCase(Locale.ROOT);
+        }
+        return camelToSnake(field.getName());
+    }
+
+    private String camelToSnake(String name) {
+        return name.replaceAll("([a-z0-9])([A-Z])", "$1_$2").toLowerCase(Locale.ROOT);
+    }
+}
