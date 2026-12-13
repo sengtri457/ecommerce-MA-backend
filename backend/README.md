@@ -145,15 +145,15 @@ PostgreSQL 16 is the primary relational database. During local development, Post
 
 | Setting | Value |
 |---|---|
-| Database | `ecommerce_ma_db` |
+| Database | `ma_ecommerce_db` |
 | Host | `localhost` |
-| Host port | `5433` (example Docker mapping) |
+| Host port | `5432` |
 | Container port | `5432` |
-| Database type | PostgreSQL |
+| Database type | PostgreSQL (PostGIS 16-3.4) |
 | Primary key strategy | UUID |
 | Migration tool | Flyway |
 
-> The host port must match your Docker port mapping and the JDBC URL in your application configuration.
+> The host port must match your Docker Compose mapping (`DB_PORT`) and JDBC URL (`DB_URL`).
 
 ### Database Migrations
 
@@ -204,63 +204,52 @@ git clone <repository-url>
 cd backend
 ```
 
-### 2. Start PostgreSQL
+### 2. Start Local Infrastructure (Docker Compose)
 
-Open Docker Desktop and make sure your PostgreSQL container is running.
-
-If you have already created the container:
+From the repository root, start PostgreSQL (PostGIS) and Redis:
 
 ```bash
-docker start <container-name>
+docker compose up -d
 ```
 
-Make sure the container port `5432` is mapped to your chosen host port. For example:
+Docker Compose automatically initializes the `ma_ecommerce_db` database and maps port `5432`.
 
-```text
-5433:5432
-```
+### 3. Configure Environment Variables
 
-### 3. Create the Database
+Local development uses safe defaults out of the box. Copy `.env.example` to `.env` if you need custom values or want to run the `supabase` profile:
 
-Connect to PostgreSQL and execute:
-
-```sql
-CREATE DATABASE ecommerce_ma_db;
-```
-
-If the database already exists, you can skip this step.
-
-### 4. Configure Environment Variables
-
-Configure the following environment variables or provide equivalent local values in your application configuration.
-
-| Variable | Description | Example |
+| Variable | Description | Default / Example |
 |---|---|---|
-| `DB_URL` | PostgreSQL JDBC URL | `jdbc:postgresql://localhost:5433/ecommerce_ma_db` |
-| `DB_USERNAME` | PostgreSQL username | `postgres` |
-| `DB_PASSWORD` | PostgreSQL password | Your database password |
+| `SPRING_PROFILES_ACTIVE` | Active profile (`local`, `test`, `supabase`) | `local` |
+| `DB_URL` | Local PostgreSQL JDBC URL | `jdbc:postgresql://localhost:5432/ma_ecommerce_db` |
+| `DB_USERNAME` | Local PostgreSQL username | `ma_admin` |
+| `DB_PASSWORD` | Local PostgreSQL password (dev-only default) | `ma_secret_password_2026` |
+| `DB_NAME` | Local PostgreSQL database name | `ma_ecommerce_db` |
+| `DB_PORT` | Local PostgreSQL host port | `5432` |
 
-The application may use default values configured in `application.properties`.
+Never commit `.env`, production credentials, or Supabase secrets to Git.
 
-Never commit production credentials or sensitive environment variables to Git.
+### 4. Run the Application
 
-### 5. Run the Application
-
-On Windows:
+On Windows (local profile):
 
 ```powershell
 .\mvnw.cmd spring-boot:run
 ```
 
-On Linux or macOS:
+On Linux or macOS (local profile):
 
 ```bash
 ./mvnw spring-boot:run
 ```
 
-Alternatively, open the project in IntelliJ IDEA and run `BackendApplication.java`.
+To run against Supabase (`application-supabase.properties`), set `SUPABASE_PROJECT_REF`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_DB_HOST`, `SUPABASE_DB_USER`, and `SUPABASE_DB_PASSWORD`, then run:
 
-The application currently runs at:
+```powershell
+.\mvnw.cmd spring-boot:run -Dspring-boot.run.profiles=supabase
+```
+
+The application runs at:
 
 ```text
 http://localhost:8080
