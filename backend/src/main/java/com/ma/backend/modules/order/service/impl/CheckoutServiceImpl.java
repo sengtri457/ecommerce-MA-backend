@@ -1,0 +1,382 @@
+package com.ma.backend.modules.order.service.impl;
+
+import com.ma.backend.common.exception.BadRequestException;
+import com.ma.backend.common.exception.ConflictException;
+import com.ma.backend.common.exception.ResourceNotFoundException;
+import com.ma.backend.common.exception.UnauthorizedException;
+import com.ma.backend.modules.address.entity.UserAddress;
+import com.ma.backend.modules.address.repository.UserAddressRepository;
+import com.ma.backend.modules.cart.entity.CartItem;
+import com.ma.backend.modules.cart.repository.CartItemRepository;
+import com.ma.backend.modules.catalog.entity.Product;
+import com.ma.backend.modules.catalog.entity.ProductImage;
+import com.ma.backend.modules.catalog.entity.ProductVariant;
+import com.ma.backend.modules.inventory.dto.ReservationItemCommand;
+import com.ma.backend.modules.inventory.service.InventoryReservationService;
+import com.ma.backend.modules.order.dto.request.CheckoutPreviewRequest;
+import com.ma.backend.modules.order.dto.request.PlaceOrderRequest;
+import com.ma.backend.modules.order.dto.response.CheckoutItemSnapshotResponse;
+import com.ma.backend.modules.order.dto.response.CheckoutOrderResponse;
+import com.ma.backend.modules.order.dto.response.CheckoutPreviewResponse;
+import com.ma.backend.modules.order.dto.response.ShippingAddressSnapshotResponse;
+import com.ma.backend.modules.order.entity.Order;
+import com.ma.backend.modules.order.entity.OrderItem;
+import com.ma.backend.modules.order.entity.OrderStatusHistory;
+import com.ma.backend.modules.order.enums.OrderStatus;
+import com.ma.backend.modules.order.repository.OrderRepository;
+import com.ma.backend.modules.order.repository.OrderStatusHistoryRepository;
+import com.ma.backend.modules.order.service.CheckoutService;
+import com.ma.backend.modules.user.entity.User;
+import com.ma.backend.modules.user.repository.UserRepository;
+import com.ma.backend.security.service.CurrentUserService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.UUID;
+
+@Service
+@RequiredArgsConstructor
+public class CheckoutServiceImpl implements CheckoutService {
+
+    public static final BigDecimal FREE_SHIPPING_THRESHOLD = new BigDecimal("100.00");
+    public static final BigDecimal STANDARD_SHIPPING_FEE = new BigDecimal("2.50");
+    public static final String DEFAULT_CURRENCY = "USD";
+    public static final BigDecimal DEFAULT_EXCHANGE_RATE = new BigDecimal("4100.00");
+    public static final String DEFAULT_PAYMENT_METHOD = "BAKONG_KHQR";
+
+    private static final int MAX_IDEMPOTENCY_KEY_LENGTH = 100;
+
+    private final CartItemRepository cartItemRepository;
+    private final UserAddressRepository userAddressRepository;
+    private final UserRepository userRepository;
+    private final OrderRepository orderRepository;
+    private final OrderStatusHistoryRepository orderStatusHistoryRepository;
+    private final InventoryReservationService inventoryReservationService;
+    private final CurrentUserService currentUserService;
+
+    @Override
+    @Transactional(readOnly = true)
+    public CheckoutPreviewResponse previewCheckout(CheckoutPreviewRequest request) {
+        if (request == null || request.getShippingAddressId() == null) {
+            throw new BadRequestException("Shipping address ID is required.");
+        }
+        validatePromoCodeNotUnsupported(request.getPromoCode());
+
+        UUID userId = currentUserService.getUserId();
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found."));
+        verifyActive(user);
+
+        UserAddress address = loadOwnedValidAddress(request.getShippingAddressId(), userId);
+        List<CartItem> selectedItems = loadSelectedCartItems(userId);
+        CalculatedCheckout calculated = calculateCheckout(selectedItems);
+
+        return CheckoutPreviewResponse.builder()
+                .items(calculated.itemSnapshots())
+                .shippingAddress(toAddressSnapshot(address))
+                .totalQuantity(calculated.totalQuantity())
+                .subtotal(calculated.subtotal())
+                .shippingFee(calculated.shippingFee())
+                .discountAmount(calculated.discountAmount())
+                .totalAmount(calculated.totalAmount())
+                .currency(DEFAULT_CURRENCY)
+                .exchangeRate(DEFAULT_EXCHANGE_RATE)
+                .paymentMethod(DEFAULT_PAYMENT_METHOD)
+                .build();
+    }
+
+    @Override
+    @Transactional
+    public CheckoutOrderResponse placeOrder(PlaceOrderRequest request, String headerIdempotencyKey) {
+        if (request == null || request.getShippingAddressId() == null) {
+            throw new BadRequestException("Shipping address ID is required.");
+        }
+        validatePromoCodeNotUnsupported(request.getPromoCode());
+
+        String idempotencyKey = resolveIdempotencyKey(headerIdempotencyKey, request.getIdempotencyKey());
+        UUID userId = currentUserService.getUserId();
+
+        // Lock customer row so concurrent retries with the same idempotency key serialize cleanly.
+        User customer = userRepository.findByIdForUpdate(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found."));
+        verifyActive(customer);
+
+        Optional<Order> existingOrder = orderRepository.findByCustomerIdAndIdempotencyKey(userId, idempotencyKey);
+        if (existingOrder.isPresent()) {
+            return toOrderResponse(existingOrder.get());
+        }
+
+        UserAddress address = loadOwnedValidAddress(request.getShippingAddressId(), userId);
+        List<CartItem> selectedItems = loadSelectedCartItems(userId);
+        CalculatedCheckout calculated = calculateCheckout(selectedItems);
+
+        Instant now = Instant.now();
+        Instant expiresAt = now.plus(InventoryReservationService.DEFAULT_RESERVATION_TTL);
+
+        Order order = new Order();
+        order.setOrderNumber(generateOrderNumber());
+        order.setIdempotencyKey(idempotencyKey);
+        order.setCustomer(customer);
+        order.setStatus(OrderStatus.PAYMENT_PENDING);
+        order.setSubtotal(calculated.subtotal());
+        order.setShippingFee(calculated.shippingFee());
+        order.setDiscountAmount(calculated.discountAmount());
+        order.setTotalAmount(calculated.totalAmount());
+        order.setShippingAddressId(address.getId());
+        order.setRecipientName(address.getRecipientName().trim());
+        order.setRecipientPhone(address.getPhone().trim());
+        order.setShippingStreet(address.getStreet().trim());
+        order.setShippingCity(address.getCity().trim());
+        order.setShippingCountry(address.getCountry().trim());
+        order.setDestinationLocation(address.getLocation());
+        order.setPaymentMethod(DEFAULT_PAYMENT_METHOD);
+        order.setPaymentCurrency(DEFAULT_CURRENCY);
+        order.setExchangeRate(DEFAULT_EXCHANGE_RATE);
+        order.setKhqrExpiresAt(expiresAt);
+        order.setNotes(StringUtils.hasText(request.getNotes()) ? request.getNotes().trim() : null);
+
+        List<ReservationItemCommand> reservationCommands = new ArrayList<>(selectedItems.size());
+        for (CartItem cartItem : selectedItems) {
+            ProductVariant variant = cartItem.getVariant();
+            Product product = variant.getProduct();
+            BigDecimal unitPrice = resolveUnitPrice(variant, product);
+
+            OrderItem orderItem = new OrderItem();
+            orderItem.setProduct(product);
+            orderItem.setVariant(variant);
+            orderItem.setSnapshotTitle(product.getTitle());
+            orderItem.setSnapshotBrand(product.getBrand());
+            orderItem.setSnapshotColor(variant.getColorName());
+            orderItem.setSnapshotSize(variant.getSize());
+            orderItem.setSnapshotUnitPrice(unitPrice);
+            orderItem.setQuantity(cartItem.getQuantity());
+            orderItem.setSnapshotImageUrl(resolvePrimaryImage(product));
+            order.addItem(orderItem);
+
+            reservationCommands.add(new ReservationItemCommand(variant.getId(), cartItem.getQuantity()));
+        }
+
+        Order savedOrder = orderRepository.saveAndFlush(order);
+
+        OrderStatusHistory initialHistory = new OrderStatusHistory();
+        initialHistory.setOrder(savedOrder);
+        initialHistory.setFromStatus(null);
+        initialHistory.setToStatus(OrderStatus.PAYMENT_PENDING.name());
+        initialHistory.setChangedBy(customer);
+        initialHistory.setNote("Order placed; awaiting payment");
+        orderStatusHistoryRepository.save(initialHistory);
+
+        // Reserve stock atomically inside the same transaction; ConflictException rolls back the order too.
+        String reservationKey = "order:" + userId + ":" + idempotencyKey;
+        inventoryReservationService.reserveStock(
+                reservationKey,
+                userId,
+                savedOrder.getId(),
+                reservationCommands,
+                InventoryReservationService.DEFAULT_RESERVATION_TTL
+        );
+
+        cartItemRepository.deleteAll(selectedItems);
+
+        return toOrderResponse(savedOrder);
+    }
+
+    private void validatePromoCodeNotUnsupported(String promoCode) {
+        if (StringUtils.hasText(promoCode)) {
+            throw new BadRequestException("Promotion codes are not yet supported.");
+        }
+    }
+
+    private String resolveIdempotencyKey(String headerKey, String bodyKey) {
+        String resolved = StringUtils.hasText(headerKey) ? headerKey.trim()
+                : (StringUtils.hasText(bodyKey) ? bodyKey.trim() : null);
+        if (!StringUtils.hasText(resolved)) {
+            throw new BadRequestException("Idempotency key is required.");
+        }
+        if (resolved.length() > MAX_IDEMPOTENCY_KEY_LENGTH) {
+            throw new BadRequestException("Idempotency key must not exceed 100 characters.");
+        }
+        return resolved;
+    }
+
+    private void verifyActive(User user) {
+        if (!user.isActive()) {
+            throw new UnauthorizedException("User account is inactive.");
+        }
+    }
+
+    private UserAddress loadOwnedValidAddress(UUID addressId, UUID userId) {
+        UserAddress address = userAddressRepository.findByIdAndUserId(addressId, userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Shipping address not found."));
+        if (!StringUtils.hasText(address.getRecipientName())
+                || !StringUtils.hasText(address.getPhone())
+                || !StringUtils.hasText(address.getStreet())
+                || !StringUtils.hasText(address.getCity())
+                || !StringUtils.hasText(address.getCountry())) {
+            throw new BadRequestException("Selected shipping address is missing required recipient or street details.");
+        }
+        return address;
+    }
+
+    private List<CartItem> loadSelectedCartItems(UUID userId) {
+        List<CartItem> selected = cartItemRepository.findByUserIdOrderByCreatedAtAsc(userId).stream()
+                .filter(CartItem::isSelected)
+                .toList();
+        if (selected.isEmpty()) {
+            throw new BadRequestException("No selected items in shopping cart.");
+        }
+        return selected;
+    }
+
+    private CalculatedCheckout calculateCheckout(List<CartItem> selectedItems) {
+        List<CheckoutItemSnapshotResponse> snapshots = new ArrayList<>(selectedItems.size());
+        BigDecimal subtotal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        int totalQuantity = 0;
+
+        for (CartItem cartItem : selectedItems) {
+            ProductVariant variant = cartItem.getVariant();
+            Product product = variant != null ? variant.getProduct() : null;
+            if (variant == null
+                    || !Boolean.TRUE.equals(variant.getIsActive())
+                    || variant.getDeletedAt() != null
+                    || product == null
+                    || !Boolean.TRUE.equals(product.getIsActive())
+                    || product.getDeletedAt() != null) {
+                throw new BadRequestException("Cart contains an unavailable product or variant.");
+            }
+
+            int stock = variant.getStockQuantity() != null ? variant.getStockQuantity() : 0;
+            if (cartItem.getQuantity() <= 0) {
+                throw new BadRequestException("Cart item quantity must be positive.");
+            }
+            if (stock < cartItem.getQuantity()) {
+                throw new ConflictException("Insufficient stock for variant SKU " + variant.getSku());
+            }
+
+            BigDecimal unitPrice = resolveUnitPrice(variant, product);
+            BigDecimal lineTotal = unitPrice.multiply(BigDecimal.valueOf(cartItem.getQuantity()))
+                    .setScale(2, RoundingMode.HALF_UP);
+
+            subtotal = subtotal.add(lineTotal);
+            totalQuantity += cartItem.getQuantity();
+
+            snapshots.add(CheckoutItemSnapshotResponse.builder()
+                    .variantId(variant.getId())
+                    .productId(product.getId())
+                    .sku(variant.getSku())
+                    .title(product.getTitle())
+                    .brand(product.getBrand())
+                    .colorName(variant.getColorName())
+                    .size(variant.getSize())
+                    .imageUrl(resolvePrimaryImage(product))
+                    .unitPrice(unitPrice)
+                    .quantity(cartItem.getQuantity())
+                    .lineTotal(lineTotal)
+                    .build());
+        }
+
+        BigDecimal shippingFee = subtotal.compareTo(FREE_SHIPPING_THRESHOLD) >= 0
+                ? BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
+                : STANDARD_SHIPPING_FEE;
+        BigDecimal discountAmount = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        BigDecimal totalAmount = subtotal.add(shippingFee).subtract(discountAmount)
+                .setScale(2, RoundingMode.HALF_UP);
+
+        return new CalculatedCheckout(snapshots, totalQuantity, subtotal, shippingFee, discountAmount, totalAmount);
+    }
+
+    private BigDecimal resolveUnitPrice(ProductVariant variant, Product product) {
+        BigDecimal raw = variant.getPriceOverride() != null ? variant.getPriceOverride() : product.getBasePrice();
+        return raw.setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private String resolvePrimaryImage(Product product) {
+        if (product.getImages() == null || product.getImages().isEmpty()) {
+            return null;
+        }
+        return product.getImages().stream()
+                .findFirst()
+                .map(ProductImage::getImageUrl)
+                .orElse(null);
+    }
+
+    private ShippingAddressSnapshotResponse toAddressSnapshot(UserAddress address) {
+        return ShippingAddressSnapshotResponse.builder()
+                .shippingAddressId(address.getId())
+                .recipientName(address.getRecipientName())
+                .recipientPhone(address.getPhone())
+                .street(address.getStreet())
+                .city(address.getCity())
+                .country(address.getCountry())
+                .build();
+    }
+
+    private CheckoutOrderResponse toOrderResponse(Order order) {
+        List<CheckoutItemSnapshotResponse> itemResponses = order.getItems().stream()
+                .map(item -> CheckoutItemSnapshotResponse.builder()
+                        .variantId(item.getVariant().getId())
+                        .productId(item.getProduct().getId())
+                        .sku(item.getVariant().getSku())
+                        .title(item.getSnapshotTitle())
+                        .brand(item.getSnapshotBrand())
+                        .colorName(item.getSnapshotColor())
+                        .size(item.getSnapshotSize())
+                        .imageUrl(item.getSnapshotImageUrl())
+                        .unitPrice(item.getSnapshotUnitPrice())
+                        .quantity(item.getQuantity())
+                        .lineTotal(item.getSnapshotUnitPrice()
+                                .multiply(BigDecimal.valueOf(item.getQuantity()))
+                                .setScale(2, RoundingMode.HALF_UP))
+                        .build())
+                .toList();
+
+        ShippingAddressSnapshotResponse addressSnapshot = ShippingAddressSnapshotResponse.builder()
+                .shippingAddressId(order.getShippingAddressId())
+                .recipientName(order.getRecipientName())
+                .recipientPhone(order.getRecipientPhone())
+                .street(order.getShippingStreet())
+                .city(order.getShippingCity())
+                .country(order.getShippingCountry())
+                .build();
+
+        return CheckoutOrderResponse.builder()
+                .orderId(order.getId())
+                .orderNumber(order.getOrderNumber())
+                .status(order.getStatus())
+                .paymentMethod(order.getPaymentMethod())
+                .paymentExpiresAt(order.getKhqrExpiresAt())
+                .currency(order.getPaymentCurrency())
+                .exchangeRate(order.getExchangeRate())
+                .subtotal(order.getSubtotal())
+                .shippingFee(order.getShippingFee())
+                .discountAmount(order.getDiscountAmount())
+                .totalAmount(order.getTotalAmount())
+                .shippingAddress(addressSnapshot)
+                .items(itemResponses)
+                .notes(order.getNotes())
+                .createdAt(order.getCreatedAt())
+                .build();
+    }
+
+    private String generateOrderNumber() {
+        return "MA-" + UUID.randomUUID().toString().replace("-", "").substring(0, 12).toUpperCase(Locale.ROOT);
+    }
+
+    private record CalculatedCheckout(
+            List<CheckoutItemSnapshotResponse> itemSnapshots,
+            int totalQuantity,
+            BigDecimal subtotal,
+            BigDecimal shippingFee,
+            BigDecimal discountAmount,
+            BigDecimal totalAmount
+    ) {}
+}

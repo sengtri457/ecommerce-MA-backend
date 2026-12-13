@@ -1,0 +1,26 @@
+package com.ma.backend.modules.order.dto.response;
+
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
+import java.math.BigDecimal;
+import java.util.List;
+
+@Data
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
+public class CheckoutPreviewResponse {
+    private List<CheckoutItemSnapshotResponse> items;
+    private ShippingAddressSnapshotResponse shippingAddress;
+    private int totalQuantity;
+    private BigDecimal subtotal;
+    private BigDecimal shippingFee;
+    private BigDecimal discountAmount;
+    private BigDecimal totalAmount;
+    private String currency;
+    private BigDecimal exchangeRate;
+    private String paymentMethod;
+}

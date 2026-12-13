@@ -265,15 +265,24 @@ Example `POST /api/v1/address` request (`AddressRequest`):
 | `DELETE` | `/api/v1/cart/items/{cartItemId}` | `UUID` | `200 OK` (`SuccessResponse<CartResponse>`) | Implemented |
 | `DELETE` | `/api/v1/cart` | — | `204 No Content` | Implemented |
 
+### 2.9 Checkout (`CheckoutController`) — Authenticated Active User (UUID Principal)
+
+- **Pricing policy (v1):** Server recalculates authoritative `BigDecimal` prices from catalog (`variant.priceOverride ?? product.basePrice`). Shipping is `$0.00` for subtotals `>= $100.00`, otherwise `$2.50` (`USD`, default payment method `BAKONG_KHQR`, exchange rate `4100.00`).
+- **Idempotency:** `POST /api/v1/checkout/place-order` requires a per-customer idempotency key via `Idempotency-Key` header or `idempotencyKey` body field. Repeated requests with the same key return the existing order without duplicating orders or stock reservations.
+
+| Method | Path | ID Type | Request / Response | Status |
+|---|---|---|---|---|
+| `POST` | `/api/v1/checkout/preview` | — | `CheckoutPreviewRequest` -> `200 OK` (`SuccessResponse<CheckoutPreviewResponse>`) | Implemented |
+| `POST` | `/api/v1/checkout/place-order` | — | `Idempotency-Key` + `PlaceOrderRequest` -> `201 Created` (`SuccessResponse<CheckoutOrderResponse>`) | Implemented |
+
 ---
 
 ## 3. Planned Endpoints (Not Yet Implemented)
 
-The modules below exist as database tables in `V1`–`V1_4` or backlog specifications and are **Planned** (not yet exposed by Spring controllers):
+The modules below exist as database tables in `V1`–`V1_5` or backlog specifications and are **Planned** (not yet exposed by Spring controllers):
 
 | Module | Planned Paths | Target Backlog Issue | Status |
 |---|---|---|---|
-| **Checkout** | `POST /api/v1/checkout/preview`, `POST /api/v1/checkout/place-order` | `ECOM-007` (#18) | Planned |
 | **Orders** | `GET /api/v1/orders`, `GET /api/v1/orders/{orderId}`, `POST /api/v1/orders/{orderId}/cancel`, `GET/PATCH /api/v1/admin/orders/**` | `ECOM-008` (#19) | Planned |
 | **Bakong KHQR Payments** | `POST /api/v1/payments/khqr/initiate`, `GET /api/v1/payments/khqr/status/{orderId}`, `POST /api/v1/payments/khqr/webhook` | `ECOM-009` (#20), `ECOM-010` (#21) | Planned |
 | **Courier & Delivery Tracking** | `/api/v1/courier/**`, `/api/v1/orders/{orderId}/tracking`, `/api/v1/admin/couriers/**` | `ECOM-011` (#22) – `ECOM-013` (#24) | Planned |
