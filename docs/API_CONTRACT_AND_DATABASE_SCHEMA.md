@@ -255,16 +255,25 @@ Example `POST /api/v1/address` request (`AddressRequest`):
 | `DELETE` | `/api/v1/admin/products/variants/{id}/permanent` | `UUID` | Hard delete -> `204 No Content` | Implemented |
 | `DELETE` | `/api/v1/admin/products/variants/deleted` | — | Purge soft-deleted variants -> `200 OK` (`DeletedCountResponse`) | Implemented |
 
+### 2.8 Shopping Cart (`CartController`) — Authenticated Active User (UUID Principal)
+
+| Method | Path | ID Type | Request / Response | Status |
+|---|---|---|---|---|
+| `GET` | `/api/v1/cart` | — | `200 OK` (`SuccessResponse<CartResponse>`) | Implemented |
+| `POST` | `/api/v1/cart/items` | — | `AddCartItemRequest` -> `201 Created` (`SuccessResponse<CartResponse>`) | Implemented |
+| `PUT` | `/api/v1/cart/items/{cartItemId}` | `UUID` | `UpdateCartItemRequest` -> `200 OK` (`SuccessResponse<CartResponse>`) | Implemented |
+| `DELETE` | `/api/v1/cart/items/{cartItemId}` | `UUID` | `200 OK` (`SuccessResponse<CartResponse>`) | Implemented |
+| `DELETE` | `/api/v1/cart` | — | `204 No Content` | Implemented |
+
 ---
 
 ## 3. Planned Endpoints (Not Yet Implemented)
 
-The modules below exist as database tables in `V1`–`V1_3` or backlog specifications and are **Planned** (not yet exposed by Spring controllers):
+The modules below exist as database tables in `V1`–`V1_4` or backlog specifications and are **Planned** (not yet exposed by Spring controllers):
 
 | Module | Planned Paths | Target Backlog Issue | Status |
 |---|---|---|---|
-| **Shopping Cart** | `GET /api/v1/cart`, `POST /api/v1/cart/items`, `PUT /api/v1/cart/items/{cartItemId}`, `DELETE /api/v1/cart/items/{cartItemId}`, `DELETE /api/v1/cart` | `ECOM-005` (#16) | Planned |
-| **Inventory & Checkout** | `POST /api/v1/checkout/preview`, `POST /api/v1/checkout/place-order` | `ECOM-006` (#17), `ECOM-007` (#18) | Planned |
+| **Checkout** | `POST /api/v1/checkout/preview`, `POST /api/v1/checkout/place-order` | `ECOM-007` (#18) | Planned |
 | **Orders** | `GET /api/v1/orders`, `GET /api/v1/orders/{orderId}`, `POST /api/v1/orders/{orderId}/cancel`, `GET/PATCH /api/v1/admin/orders/**` | `ECOM-008` (#19) | Planned |
 | **Bakong KHQR Payments** | `POST /api/v1/payments/khqr/initiate`, `GET /api/v1/payments/khqr/status/{orderId}`, `POST /api/v1/payments/khqr/webhook` | `ECOM-009` (#20), `ECOM-010` (#21) | Planned |
 | **Courier & Delivery Tracking** | `/api/v1/courier/**`, `/api/v1/orders/{orderId}/tracking`, `/api/v1/admin/couriers/**` | `ECOM-011` (#22) – `ECOM-013` (#24) | Planned |

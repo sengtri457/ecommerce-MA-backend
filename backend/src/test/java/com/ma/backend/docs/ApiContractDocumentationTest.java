@@ -1,6 +1,7 @@
 package com.ma.backend.docs;
 
 import com.ma.backend.modules.address.controller.UserAddressController;
+import com.ma.backend.modules.cart.controller.CartController;
 import com.ma.backend.modules.catalog.controller.admin.AdminCatalogController;
 import com.ma.backend.modules.catalog.controller.admin.AdminProductController;
 import com.ma.backend.modules.catalog.controller.publicapi.PublicCatalogController;
@@ -36,6 +37,7 @@ class ApiContractDocumentationTest {
             PublicCatalogController.class,
             UserProfileController.class,
             UserAddressController.class,
+            CartController.class,
             AdminUserController.class,
             AdminCatalogController.class,
             AdminProductController.class
