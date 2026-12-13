@@ -6,7 +6,9 @@ import com.ma.backend.modules.catalog.controller.admin.AdminCatalogController;
 import com.ma.backend.modules.catalog.controller.admin.AdminProductController;
 import com.ma.backend.modules.catalog.controller.publicapi.PublicCatalogController;
 import com.ma.backend.modules.catalog.controller.publicapi.PublicTaxonomyController;
+import com.ma.backend.modules.order.controller.AdminOrderController;
 import com.ma.backend.modules.order.controller.CheckoutController;
+import com.ma.backend.modules.order.controller.CustomerOrderController;
 import com.ma.backend.modules.user.controller.AdminUserController;
 import com.ma.backend.modules.user.controller.UserProfileController;
 import org.junit.jupiter.api.Test;
@@ -40,6 +42,8 @@ class ApiContractDocumentationTest {
             UserAddressController.class,
             CartController.class,
             CheckoutController.class,
+            CustomerOrderController.class,
+            AdminOrderController.class,
             AdminUserController.class,
             AdminCatalogController.class,
             AdminProductController.class

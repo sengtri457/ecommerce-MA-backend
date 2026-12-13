@@ -275,6 +275,28 @@ Example `POST /api/v1/address` request (`AddressRequest`):
 | `POST` | `/api/v1/checkout/preview` | — | `CheckoutPreviewRequest` -> `200 OK` (`SuccessResponse<CheckoutPreviewResponse>`) | Implemented |
 | `POST` | `/api/v1/checkout/place-order` | — | `Idempotency-Key` + `PlaceOrderRequest` -> `201 Created` (`SuccessResponse<CheckoutOrderResponse>`) | Implemented |
 
+### 2.10 Customer Orders (`CustomerOrderController`) — Authenticated Active User (UUID Principal)
+
+| Method | Path | ID Type | Request / Response | Status |
+|---|---|---|---|---|
+| `GET` | `/api/v1/orders` | — | `OrderFilterRequest` + `Pageable` -> `200 OK` (`PaginationResponse<List<OrderSummaryResponse>>`) | Implemented |
+| `GET` | `/api/v1/orders/{orderId}` | `UUID` | `200 OK` (`SuccessResponse<OrderDetailResponse>`) | Implemented |
+| `POST` | `/api/v1/orders/{orderId}/cancel` | `UUID` | Optional `OrderActionNoteRequest` (`PAYMENT_PENDING` only) -> `200 OK` | Implemented |
+
+### 2.11 Admin Orders (`AdminOrderController`) — `ROLE_ADMIN` Only
+
+| Method | Path | ID Type | Request / Response | Status |
+|---|---|---|---|---|
+| `GET` | `/api/v1/admin/orders` | — | `OrderFilterRequest` + `Pageable` -> `200 OK` (`PaginationResponse<List<OrderSummaryResponse>>`) | Implemented |
+| `GET` | `/api/v1/admin/orders/{orderId}` | `UUID` | `200 OK` (`SuccessResponse<OrderDetailResponse>`) | Implemented |
+| `POST` | `/api/v1/admin/orders/{orderId}/process` | `UUID` | Optional `OrderActionNoteRequest` -> `200 OK` (`PROCESSING`) | Implemented |
+| `POST` | `/api/v1/admin/orders/{orderId}/ready-for-pickup` | `UUID` | Optional `OrderActionNoteRequest` -> `200 OK` (`READY_FOR_PICKUP`) | Implemented |
+| `POST` | `/api/v1/admin/orders/{orderId}/dispatch` | `UUID` | Optional `OrderActionNoteRequest` -> `200 OK` (`DISPATCHED`) | Implemented |
+| `POST` | `/api/v1/admin/orders/{orderId}/out-for-delivery` | `UUID` | Optional `OrderActionNoteRequest` -> `200 OK` (`OUT_FOR_DELIVERY`) | Implemented |
+| `POST` | `/api/v1/admin/orders/{orderId}/deliver` | `UUID` | Optional `OrderActionNoteRequest` -> `200 OK` (`DELIVERED`) | Implemented |
+| `POST` | `/api/v1/admin/orders/{orderId}/cancel` | `UUID` | Optional `OrderActionNoteRequest` -> `200 OK` (`CANCELLED`) | Implemented |
+| `POST` | `/api/v1/admin/orders/{orderId}/refund` | `UUID` | Optional `OrderActionNoteRequest` -> `200 OK` (`REFUNDED`) | Implemented |
+
 ---
 
 ## 3. Planned Endpoints (Not Yet Implemented)
@@ -283,7 +305,6 @@ The modules below exist as database tables in `V1`–`V1_5` or backlog specifica
 
 | Module | Planned Paths | Target Backlog Issue | Status |
 |---|---|---|---|
-| **Orders** | `GET /api/v1/orders`, `GET /api/v1/orders/{orderId}`, `POST /api/v1/orders/{orderId}/cancel`, `GET/PATCH /api/v1/admin/orders/**` | `ECOM-008` (#19) | Planned |
 | **Bakong KHQR Payments** | `POST /api/v1/payments/khqr/initiate`, `GET /api/v1/payments/khqr/status/{orderId}`, `POST /api/v1/payments/khqr/webhook` | `ECOM-009` (#20), `ECOM-010` (#21) | Planned |
 | **Courier & Delivery Tracking** | `/api/v1/courier/**`, `/api/v1/orders/{orderId}/tracking`, `/api/v1/admin/couriers/**` | `ECOM-011` (#22) – `ECOM-013` (#24) | Planned |
 | **Admin Analytics & Settings** | `/api/v1/admin/dashboard/**`, `/api/v1/admin/settings` | `ECOM-014` (#25) | Planned |
