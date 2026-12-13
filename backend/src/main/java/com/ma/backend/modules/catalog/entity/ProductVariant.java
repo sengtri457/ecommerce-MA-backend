@@ -55,7 +55,6 @@ public class ProductVariant {
     @Column(name = "price_override", precision = 10, scale = 2)
     private BigDecimal priceOverride;
 
-    // Added by migration V1.1
     @Column(name = "is_active", nullable = false)
     private Boolean isActive = true;
 

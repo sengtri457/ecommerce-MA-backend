@@ -23,7 +23,6 @@ public final class DisplayOrderUtil {
         Set<ID> existingIds = itemMap.keySet();
         Set<ID> requestedIds = new HashSet<>(orderedIds);
 
-        // Check duplicates and missing/invalid IDs.
         if (requestedIds.size() != orderedIds.size()
                 || !existingIds.equals(requestedIds)) {
             throw new BadRequestException(
@@ -31,7 +30,6 @@ public final class DisplayOrderUtil {
             );
         }
 
-        // Assign displayOrder starting from 1.
         for (int i = 0; i < orderedIds.size(); i++) {
             T item = itemMap.get(orderedIds.get(i));
             orderSetter.accept(item, i + 1);

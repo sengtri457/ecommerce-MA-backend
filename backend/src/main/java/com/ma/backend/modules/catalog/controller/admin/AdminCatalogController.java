@@ -27,7 +27,6 @@ public class AdminCatalogController {
 
     private final CatalogService catalogService;
 
-    // DEPARTMENTS
     @PostMapping("/departments")
     public ResponseEntity<SuccessResponse<DepartmentResponse>> createDepartment(
             @Valid @RequestBody DepartmentRequest request
@@ -74,7 +73,6 @@ public class AdminCatalogController {
 
 
 
-    // CATEGORIES
     @PostMapping("/categories")
     public ResponseEntity<SuccessResponse<CategoryResponse>> createCategory(
             @Valid @RequestBody CategoryRequest request
@@ -121,7 +119,6 @@ public class AdminCatalogController {
 
 
 
-    // SUBCATEGORIES
     @PostMapping("/subcategories")
     public ResponseEntity<SuccessResponse<SubcategoryResponse>> createSubcategory(
             @Valid @RequestBody SubcategoryRequest request

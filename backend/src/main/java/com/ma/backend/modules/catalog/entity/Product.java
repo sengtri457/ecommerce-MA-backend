@@ -67,7 +67,6 @@ public class Product {
     @Column(name = "is_featured", nullable = false)
     private Boolean isFeatured = false;
 
-    // Added by migration V1.1
     @Column(name = "is_active", nullable = false)
     private Boolean isActive = true;
 
@@ -115,7 +114,6 @@ public class Product {
         updatedAt = Instant.now();
     }
 
-    // Helper methods
     public void addImage(ProductImage image) {
         images.add(image);
         image.setProduct(this);
