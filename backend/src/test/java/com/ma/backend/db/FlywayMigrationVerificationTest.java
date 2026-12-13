@@ -1,6 +1,7 @@
 package com.ma.backend.db;
 
 import com.ma.backend.modules.address.entity.UserAddress;
+import com.ma.backend.modules.cart.entity.CartItem;
 import com.ma.backend.modules.catalog.entity.Category;
 import com.ma.backend.modules.catalog.entity.Department;
 import com.ma.backend.modules.catalog.entity.Product;
@@ -51,6 +52,7 @@ class FlywayMigrationVerificationTest {
     private static final List<Class<?>> JPA_ENTITIES = List.of(
             User.class,
             UserAddress.class,
+            CartItem.class,
             Department.class,
             Category.class,
             Subcategory.class,
