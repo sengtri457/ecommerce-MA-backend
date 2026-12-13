@@ -17,4 +17,6 @@ public interface UserRepository extends JpaRepository<User, UUID> {
     WHERE u.id = :userId
 """)
     Optional<User> findByIdForUpdate(UUID userId);
+
+    Optional<User> findByEmailIgnoreCase(String email);
 }
