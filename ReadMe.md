@@ -33,6 +33,7 @@ Spring Boot 4 (Java 21) modular monolith backend with PostgreSQL/PostGIS, Flyway
 
 ## Further Documentation
 
+- [REST API Contract & Implementation Reference](docs/API_CONTRACT_AND_DATABASE_SCHEMA.md)
 - [Identity Lifecycle & User Provisioning](docs/IDENTITY_AND_USER_PROVISIONING.md)
 - [Database Migration & Constraint Verification](docs/DATABASE_MIGRATION_AND_CONSTRAINT_VERIFICATION.md)
 

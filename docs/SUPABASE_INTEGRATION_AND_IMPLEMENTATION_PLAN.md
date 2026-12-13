@@ -1,3 +1,6 @@
+> [!NOTE] Historical document
+> Early integration blueprint retained for context. Current Spring Boot profile, JWT provisioning, and RLS behavior are documented in [ReadMe.md](../ReadMe.md), [IDENTITY_AND_USER_PROVISIONING.md](IDENTITY_AND_USER_PROVISIONING.md), and [DATABASE_MIGRATION_AND_CONSTRAINT_VERIFICATION.md](DATABASE_MIGRATION_AND_CONSTRAINT_VERIFICATION.md).
+
 # Master Briefing and Step-by-Step Implementation Plan: Supabase & Spring Boot Dual-Power Architecture
 
 **Project**: MA Luxury E-Commerce Platform  

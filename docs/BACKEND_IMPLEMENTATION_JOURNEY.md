@@ -1,3 +1,6 @@
+> [!NOTE] Historical document
+> Pre-implementation planning guide retained for historical context. Current implementation details live in [ReadMe.md](../ReadMe.md) and [API_CONTRACT_AND_DATABASE_SCHEMA.md](API_CONTRACT_AND_DATABASE_SCHEMA.md).
+
 # Backend Implementation Journey: Phase-by-Phase Execution Guide
 
 **Target Repository**: `ecommerce-MA-backend`  
