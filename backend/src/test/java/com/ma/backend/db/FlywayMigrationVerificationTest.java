@@ -8,6 +8,7 @@ import com.ma.backend.modules.catalog.entity.Product;
 import com.ma.backend.modules.catalog.entity.ProductImage;
 import com.ma.backend.modules.catalog.entity.ProductVariant;
 import com.ma.backend.modules.catalog.entity.Subcategory;
+import com.ma.backend.modules.inventory.entity.InventoryReservation;
 import com.ma.backend.modules.user.entity.User;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -53,6 +54,7 @@ class FlywayMigrationVerificationTest {
             User.class,
             UserAddress.class,
             CartItem.class,
+            InventoryReservation.class,
             Department.class,
             Category.class,
             Subcategory.class,
@@ -69,6 +71,7 @@ class FlywayMigrationVerificationTest {
         assertTrue(migrations.containsKey("V1_1__database_audit_fixes.sql"));
         assertTrue(migrations.containsKey("V1_2__security_and_rls_guardrails.sql"));
         assertTrue(migrations.containsKey("V1_3__schema_constraints_and_indexes.sql"));
+        assertTrue(migrations.containsKey("V1_4__inventory_reservations.sql"));
 
         List<MigrationVersion> versions = new ArrayList<>();
         Set<MigrationVersion> seen = new HashSet<>();
@@ -131,6 +134,28 @@ class FlywayMigrationVerificationTest {
         );
         for (String token : expectedObjects) {
             assertTrue(v13.contains(token), "V1_3 missing expected token: " + token);
+        }
+    }
+
+    @Test
+    void v14MigrationAddsInventoryReservationsTableRlsAndIndexes() throws IOException {
+        String v14 = loadMigrations().get("V1_4__inventory_reservations.sql");
+        assertNotNull(v14);
+
+        List<String> expectedTokens = List.of(
+                "CREATE TABLE IF NOT EXISTS inventory_reservations",
+                "chk_inventory_res_qty_positive",
+                "chk_inventory_res_status_valid",
+                "uq_inventory_res_key_variant",
+                "idx_inventory_res_key",
+                "idx_inventory_res_order",
+                "idx_inventory_res_variant_active",
+                "idx_inventory_res_expiry",
+                "idx_inventory_res_user",
+                "ALTER TABLE inventory_reservations ENABLE ROW LEVEL SECURITY"
+        );
+        for (String token : expectedTokens) {
+            assertTrue(v14.contains(token), "V1_4 missing expected token: " + token);
         }
     }
 

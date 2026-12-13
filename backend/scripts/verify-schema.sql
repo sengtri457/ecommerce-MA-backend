@@ -20,7 +20,7 @@ BEGIN
         'product_variants', 'product_reviews', 'user_cart_items', 'user_wishlist',
         'warehouses', 'promotions', 'orders', 'order_items', 'order_status_history',
         'delivery_tracking_logs', 'home_banners', 'store_settings', 'api_keys',
-        'webhook_subscriptions', 'promotion_usages'
+        'webhook_subscriptions', 'promotion_usages', 'inventory_reservations'
     ] LOOP
         IF NOT EXISTS (
             SELECT 1 FROM pg_class c
@@ -43,7 +43,8 @@ BEGIN
         'idx_user_addresses_geo', 'idx_courier_profiles_geo', 'idx_warehouses_geo',
         'idx_orders_dest_geo', 'idx_orders_pickup_geo', 'idx_tracking_logs_geo',
         'uq_user_addresses_single_default', 'uq_user_payment_methods_single_default',
-        'idx_orders_pending_khqr_expiry', 'idx_order_items_product', 'idx_order_items_variant'
+        'idx_orders_pending_khqr_expiry', 'idx_order_items_product', 'idx_order_items_variant',
+        'idx_inventory_res_expiry'
     ] LOOP
         IF NOT EXISTS (
             SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND indexname = expected_index
@@ -55,7 +56,9 @@ BEGIN
     FOREACH expected_constraint IN ARRAY ARRAY[
         'uq_categories_department_slug', 'chk_users_role_valid',
         'chk_stock_non_negative', 'chk_variant_price_override_positive',
-        'chk_orders_subtotal_non_negative', 'chk_total_non_negative'
+        'chk_orders_subtotal_non_negative', 'chk_total_non_negative',
+        'chk_inventory_res_qty_positive', 'chk_inventory_res_status_valid',
+        'uq_inventory_res_key_variant'
     ] LOOP
         IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = expected_constraint) THEN
             RAISE EXCEPTION 'Missing expected constraint: %', expected_constraint;
