@@ -9,6 +9,9 @@ import com.ma.backend.modules.catalog.entity.ProductImage;
 import com.ma.backend.modules.catalog.entity.ProductVariant;
 import com.ma.backend.modules.catalog.entity.Subcategory;
 import com.ma.backend.modules.inventory.entity.InventoryReservation;
+import com.ma.backend.modules.order.entity.Order;
+import com.ma.backend.modules.order.entity.OrderItem;
+import com.ma.backend.modules.order.entity.OrderStatusHistory;
 import com.ma.backend.modules.user.entity.User;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -55,6 +58,9 @@ class FlywayMigrationVerificationTest {
             UserAddress.class,
             CartItem.class,
             InventoryReservation.class,
+            Order.class,
+            OrderItem.class,
+            OrderStatusHistory.class,
             Department.class,
             Category.class,
             Subcategory.class,
@@ -72,6 +78,7 @@ class FlywayMigrationVerificationTest {
         assertTrue(migrations.containsKey("V1_2__security_and_rls_guardrails.sql"));
         assertTrue(migrations.containsKey("V1_3__schema_constraints_and_indexes.sql"));
         assertTrue(migrations.containsKey("V1_4__inventory_reservations.sql"));
+        assertTrue(migrations.containsKey("V1_5__order_idempotency_key.sql"));
 
         List<MigrationVersion> versions = new ArrayList<>();
         Set<MigrationVersion> seen = new HashSet<>();
@@ -157,6 +164,14 @@ class FlywayMigrationVerificationTest {
         for (String token : expectedTokens) {
             assertTrue(v14.contains(token), "V1_4 missing expected token: " + token);
         }
+    }
+
+    @Test
+    void v15MigrationAddsOrderIdempotencyKey() throws IOException {
+        String v15 = loadMigrations().get("V1_5__order_idempotency_key.sql");
+        assertNotNull(v15);
+        assertTrue(v15.contains("idempotency_key"));
+        assertTrue(v15.contains("uq_orders_customer_idempotency_key"));
     }
 
     @Test

@@ -44,7 +44,7 @@ BEGIN
         'idx_orders_dest_geo', 'idx_orders_pickup_geo', 'idx_tracking_logs_geo',
         'uq_user_addresses_single_default', 'uq_user_payment_methods_single_default',
         'idx_orders_pending_khqr_expiry', 'idx_order_items_product', 'idx_order_items_variant',
-        'idx_inventory_res_expiry'
+        'idx_inventory_res_expiry', 'uq_orders_customer_idempotency_key'
     ] LOOP
         IF NOT EXISTS (
             SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND indexname = expected_index

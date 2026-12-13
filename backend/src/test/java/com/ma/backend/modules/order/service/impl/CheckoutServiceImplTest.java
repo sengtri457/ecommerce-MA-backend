@@ -1,0 +1,345 @@
+package com.ma.backend.modules.order.service.impl;
+
+import com.ma.backend.common.exception.BadRequestException;
+import com.ma.backend.common.exception.ConflictException;
+import com.ma.backend.common.exception.ResourceNotFoundException;
+import com.ma.backend.modules.address.entity.UserAddress;
+import com.ma.backend.modules.address.repository.UserAddressRepository;
+import com.ma.backend.modules.cart.entity.CartItem;
+import com.ma.backend.modules.cart.repository.CartItemRepository;
+import com.ma.backend.modules.catalog.entity.Product;
+import com.ma.backend.modules.catalog.entity.ProductImage;
+import com.ma.backend.modules.catalog.entity.ProductVariant;
+import com.ma.backend.modules.inventory.service.InventoryReservationService;
+import com.ma.backend.modules.order.dto.request.CheckoutPreviewRequest;
+import com.ma.backend.modules.order.dto.request.PlaceOrderRequest;
+import com.ma.backend.modules.order.dto.response.CheckoutOrderResponse;
+import com.ma.backend.modules.order.dto.response.CheckoutPreviewResponse;
+import com.ma.backend.modules.order.entity.Order;
+import com.ma.backend.modules.order.entity.OrderItem;
+import com.ma.backend.modules.order.entity.OrderStatusHistory;
+import com.ma.backend.modules.order.enums.OrderStatus;
+import com.ma.backend.modules.order.repository.OrderRepository;
+import com.ma.backend.modules.order.repository.OrderStatusHistoryRepository;
+import com.ma.backend.modules.user.entity.User;
+import com.ma.backend.modules.user.enums.Role;
+import com.ma.backend.modules.user.repository.UserRepository;
+import com.ma.backend.security.service.CurrentUserService;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class CheckoutServiceImplTest {
+
+    @Mock
+    private CartItemRepository cartItemRepository;
+
+    @Mock
+    private UserAddressRepository userAddressRepository;
+
+    @Mock
+    private UserRepository userRepository;
+
+    @Mock
+    private OrderRepository orderRepository;
+
+    @Mock
+    private OrderStatusHistoryRepository orderStatusHistoryRepository;
+
+    @Mock
+    private InventoryReservationService inventoryReservationService;
+
+    @Mock
+    private CurrentUserService currentUserService;
+
+    private CheckoutServiceImpl checkoutService;
+
+    @BeforeEach
+    void setUp() {
+        checkoutService = new CheckoutServiceImpl(
+                cartItemRepository,
+                userAddressRepository,
+                userRepository,
+                orderRepository,
+                orderStatusHistoryRepository,
+                inventoryReservationService,
+                currentUserService
+        );
+    }
+
+    @Test
+    void previewCheckoutRecalculatesAuthoritativePricesAndAppliesShippingThreshold() {
+        UUID userId = UUID.randomUUID();
+        UUID addressId = UUID.randomUUID();
+        User user = activeUser(userId);
+        UserAddress address = validAddress(addressId, user);
+
+        Product product = activeProduct(10, new BigDecimal("45.00"));
+        ProductVariant selectedVariant = activeVariant(UUID.randomUUID(), product, "SKU-1", 5, new BigDecimal("39.995"));
+        ProductVariant unselectedVariant = activeVariant(UUID.randomUUID(), product, "SKU-2", 5, new BigDecimal("200.00"));
+
+        CartItem selected = cartItem(user, selectedVariant, 2, true);
+        CartItem unselected = cartItem(user, unselectedVariant, 1, false);
+
+        CheckoutPreviewRequest req = new CheckoutPreviewRequest();
+        req.setShippingAddressId(addressId);
+
+        when(currentUserService.getUserId()).thenReturn(userId);
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(userAddressRepository.findByIdAndUserId(addressId, userId)).thenReturn(Optional.of(address));
+        when(cartItemRepository.findByUserIdOrderByCreatedAtAsc(userId)).thenReturn(List.of(selected, unselected));
+
+        CheckoutPreviewResponse preview = checkoutService.previewCheckout(req);
+
+        assertEquals(1, preview.getItems().size());
+        assertEquals(new BigDecimal("40.00"), preview.getItems().getFirst().getUnitPrice());
+        assertEquals(new BigDecimal("80.00"), preview.getSubtotal());
+        assertEquals(new BigDecimal("2.50"), preview.getShippingFee());
+        assertEquals(new BigDecimal("82.50"), preview.getTotalAmount());
+
+        selected.setQuantity(3);
+        CheckoutPreviewResponse freeShippingPreview = checkoutService.previewCheckout(req);
+        assertEquals(new BigDecimal("120.00"), freeShippingPreview.getSubtotal());
+        assertEquals(new BigDecimal("0.00"), freeShippingPreview.getShippingFee());
+        assertEquals(new BigDecimal("120.00"), freeShippingPreview.getTotalAmount());
+    }
+
+    @Test
+    void previewCheckoutRejectsCrossUserAddressAndEmptySelectedCart() {
+        UUID userId = UUID.randomUUID();
+        UUID otherAddressId = UUID.randomUUID();
+        User user = activeUser(userId);
+
+        CheckoutPreviewRequest req = new CheckoutPreviewRequest();
+        req.setShippingAddressId(otherAddressId);
+
+        when(currentUserService.getUserId()).thenReturn(userId);
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(userAddressRepository.findByIdAndUserId(otherAddressId, userId)).thenReturn(Optional.empty());
+
+        assertThrows(ResourceNotFoundException.class, () -> checkoutService.previewCheckout(req));
+
+        UserAddress ownedAddress = validAddress(otherAddressId, user);
+        when(userAddressRepository.findByIdAndUserId(otherAddressId, userId)).thenReturn(Optional.of(ownedAddress));
+        when(cartItemRepository.findByUserIdOrderByCreatedAtAsc(userId)).thenReturn(List.of());
+
+        assertThrows(BadRequestException.class, () -> checkoutService.previewCheckout(req));
+    }
+
+    @Test
+    void placeOrderCreatesSnapshotReservesStockRecordsHistoryAndClearsOnlySelectedItems() {
+        UUID userId = UUID.randomUUID();
+        UUID addressId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        User user = activeUser(userId);
+        UserAddress address = validAddress(addressId, user);
+        Product product = activeProduct(15, new BigDecimal("60.00"));
+        ProductVariant variant = activeVariant(UUID.randomUUID(), product, "SKU-15", 5, null);
+
+        CartItem selected = cartItem(user, variant, 2, true);
+        CartItem unselected = cartItem(user, activeVariant(UUID.randomUUID(), product, "SKU-16", 5, null), 1, false);
+
+        PlaceOrderRequest req = new PlaceOrderRequest();
+        req.setShippingAddressId(addressId);
+        req.setNotes("  Leave at front desk  ");
+
+        when(currentUserService.getUserId()).thenReturn(userId);
+        when(userRepository.findByIdForUpdate(userId)).thenReturn(Optional.of(user));
+        when(orderRepository.findByCustomerIdAndIdempotencyKey(userId, "idem-1")).thenReturn(Optional.empty());
+        when(userAddressRepository.findByIdAndUserId(addressId, userId)).thenReturn(Optional.of(address));
+        when(cartItemRepository.findByUserIdOrderByCreatedAtAsc(userId)).thenReturn(List.of(selected, unselected));
+        when(orderRepository.saveAndFlush(any(Order.class))).thenAnswer(inv -> {
+            Order o = inv.getArgument(0);
+            o.setId(orderId);
+            o.setCreatedAt(Instant.now());
+            return o;
+        });
+
+        CheckoutOrderResponse response = checkoutService.placeOrder(req, "idem-1");
+
+        assertEquals(orderId, response.getOrderId());
+        assertEquals(OrderStatus.PAYMENT_PENDING, response.getStatus());
+        assertEquals(new BigDecimal("120.00"), response.getSubtotal());
+        assertEquals(new BigDecimal("0.00"), response.getShippingFee());
+        assertEquals(new BigDecimal("120.00"), response.getTotalAmount());
+        assertEquals("Leave at front desk", response.getNotes());
+        assertEquals(1, response.getItems().size());
+        assertEquals("Cashmere Scarf", response.getItems().getFirst().getTitle());
+
+        ArgumentCaptor<OrderStatusHistory> historyCaptor = ArgumentCaptor.forClass(OrderStatusHistory.class);
+        verify(orderStatusHistoryRepository).save(historyCaptor.capture());
+        assertEquals("PAYMENT_PENDING", historyCaptor.getValue().getToStatus());
+
+        verify(inventoryReservationService).reserveStock(
+                eq("order:" + userId + ":idem-1"),
+                eq(userId),
+                eq(orderId),
+                anyList(),
+                eq(InventoryReservationService.DEFAULT_RESERVATION_TTL)
+        );
+        verify(cartItemRepository).deleteAll(List.of(selected));
+    }
+
+    @Test
+    void placeOrderReturnsExistingOrderIdempotentlyWithoutDuplicateReservation() {
+        UUID userId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        User user = activeUser(userId);
+        Product product = activeProduct(20, new BigDecimal("50.00"));
+        ProductVariant variant = activeVariant(UUID.randomUUID(), product, "SKU-20", 5, null);
+
+        Order existing = new Order();
+        existing.setId(orderId);
+        existing.setOrderNumber("MA-EXISTING123");
+        existing.setCustomer(user);
+        existing.setStatus(OrderStatus.PAYMENT_PENDING);
+        existing.setSubtotal(new BigDecimal("50.00"));
+        existing.setShippingFee(new BigDecimal("2.50"));
+        existing.setDiscountAmount(new BigDecimal("0.00"));
+        existing.setTotalAmount(new BigDecimal("52.50"));
+        existing.setRecipientName("Sok Dara");
+        existing.setRecipientPhone("+85512345678");
+        existing.setShippingStreet("Street 271");
+        existing.setShippingCity("Phnom Penh");
+        existing.setShippingCountry("Cambodia");
+
+        OrderItem item = new OrderItem();
+        item.setProduct(product);
+        item.setVariant(variant);
+        item.setSnapshotTitle("Cashmere Scarf");
+        item.setSnapshotBrand("MA");
+        item.setSnapshotColor("Noir");
+        item.setSnapshotSize("M");
+        item.setSnapshotUnitPrice(new BigDecimal("50.00"));
+        item.setQuantity(1);
+        existing.addItem(item);
+
+        PlaceOrderRequest req = new PlaceOrderRequest();
+        req.setShippingAddressId(UUID.randomUUID());
+        req.setIdempotencyKey("idem-repeat");
+
+        when(currentUserService.getUserId()).thenReturn(userId);
+        when(userRepository.findByIdForUpdate(userId)).thenReturn(Optional.of(user));
+        when(orderRepository.findByCustomerIdAndIdempotencyKey(userId, "idem-repeat"))
+                .thenReturn(Optional.of(existing));
+
+        CheckoutOrderResponse response = checkoutService.placeOrder(req, null);
+
+        assertEquals(orderId, response.getOrderId());
+        assertEquals("MA-EXISTING123", response.getOrderNumber());
+        verify(orderRepository, never()).saveAndFlush(any());
+        verify(inventoryReservationService, never()).reserveStock(any(), any(), any(), anyList(), any());
+        verify(cartItemRepository, never()).deleteAll(anyList());
+    }
+
+    @Test
+    void placeOrderPropagatesReservationConflictAndDoesNotClearCart() {
+        UUID userId = UUID.randomUUID();
+        UUID addressId = UUID.randomUUID();
+        User user = activeUser(userId);
+        UserAddress address = validAddress(addressId, user);
+        Product product = activeProduct(30, new BigDecimal("50.00"));
+        ProductVariant variant = activeVariant(UUID.randomUUID(), product, "SKU-30", 2, null);
+        CartItem selected = cartItem(user, variant, 2, true);
+
+        PlaceOrderRequest req = new PlaceOrderRequest();
+        req.setShippingAddressId(addressId);
+
+        when(currentUserService.getUserId()).thenReturn(userId);
+        when(userRepository.findByIdForUpdate(userId)).thenReturn(Optional.of(user));
+        when(orderRepository.findByCustomerIdAndIdempotencyKey(userId, "idem-fail")).thenReturn(Optional.empty());
+        when(userAddressRepository.findByIdAndUserId(addressId, userId)).thenReturn(Optional.of(address));
+        when(cartItemRepository.findByUserIdOrderByCreatedAtAsc(userId)).thenReturn(List.of(selected));
+        when(orderRepository.saveAndFlush(any(Order.class))).thenAnswer(inv -> {
+            Order o = inv.getArgument(0);
+            o.setId(UUID.randomUUID());
+            return o;
+        });
+        when(inventoryReservationService.reserveStock(any(), any(), any(), anyList(), any()))
+                .thenThrow(new ConflictException("Insufficient stock"));
+
+        assertThrows(ConflictException.class, () -> checkoutService.placeOrder(req, "idem-fail"));
+        verify(cartItemRepository, never()).deleteAll(anyList());
+    }
+
+    private User activeUser(UUID id) {
+        User u = new User();
+        u.setId(id);
+        u.setEmail("shopper@test.com");
+        u.setRole(Role.ROLE_CUSTOMER);
+        u.setActive(true);
+        return u;
+    }
+
+    private UserAddress validAddress(UUID id, User user) {
+        UserAddress a = new UserAddress();
+        a.setId(id);
+        a.setUser(user);
+        a.setLabel("Home");
+        a.setRecipientName("Sok Dara");
+        a.setPhone("+85512345678");
+        a.setStreet("House 12, Street 271");
+        a.setCity("Phnom Penh");
+        a.setCountry("Cambodia");
+        return a;
+    }
+
+    private Product activeProduct(Integer id, BigDecimal basePrice) {
+        Product p = new Product();
+        p.setId(id);
+        p.setUuidId(UUID.randomUUID());
+        p.setTitle("Cashmere Scarf");
+        p.setBrand("MA");
+        p.setBasePrice(basePrice);
+        p.setOriginalPrice(basePrice);
+        p.setIsActive(true);
+        ProductImage img = new ProductImage();
+        img.setImageUrl("https://cdn.example.com/scarf.webp");
+        p.setImages(List.of(img));
+        return p;
+    }
+
+    private ProductVariant activeVariant(UUID id, Product p, String sku, int stock, BigDecimal priceOverride) {
+        ProductVariant v = new ProductVariant();
+        v.setId(id);
+        v.setProduct(p);
+        v.setSku(sku);
+        v.setColorName("Noir");
+        v.setColorHex("#111111");
+        v.setSize("M");
+        v.setStockQuantity(stock);
+        v.setPriceOverride(priceOverride);
+        v.setIsActive(true);
+        return v;
+    }
+
+    private CartItem cartItem(User user, ProductVariant variant, int qty, boolean selected) {
+        CartItem item = new CartItem();
+        item.setId(UUID.randomUUID());
+        item.setUser(user);
+        item.setVariant(variant);
+        item.setQuantity(qty);
+        item.setSelected(selected);
+        return item;
+    }
+}
