@@ -1,5 +1,6 @@
 package com.ma.backend.config;
 
+import io.swagger.v3.oas.models.OpenAPI;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.mock.env.MockEnvironment;
@@ -96,5 +97,13 @@ class ProfileConfigurationTest {
         assertEquals("${BAKONG_KHQR_EXPIRY_MINUTES:15}", props.getProperty("bakong.khqr.expiry-minutes"));
         assertEquals("${PAYMENT_EXPIRY_MINUTES:15}", props.getProperty("app.payment.expiry.ttl-minutes"));
         assertEquals("${PAYMENT_EXPIRY_WORKER_ENABLED:true}", props.getProperty("app.payment.expiry.enabled"));
+    }
+
+    @Test
+    void openApiRegistersBearerAndBasicSchemesWithoutWhitespaceTypo() {
+        OpenAPI openApi = new OpenApiConfig().customOpenAPI();
+        assertTrue(openApi.getComponents().getSecuritySchemes().containsKey("bearerAuth"));
+        assertTrue(openApi.getComponents().getSecuritySchemes().containsKey("basicAuth"));
+        assertFalse(openApi.getComponents().getSecuritySchemes().containsKey(" basicAuth"));
     }
 }

@@ -167,7 +167,39 @@ public class ProductServiceImpl implements ProductService {
             throw new ResourceNotFoundException("Product not found.");
         }
 
-        return productMapper.toDetailResponse(product);
+        ProductResponse detail = productMapper.toDetailResponse(product);
+        if (!publicAccess) {
+            return detail;
+        }
+
+        List<ProductVariantResponse> activeVariants = product.getVariants() == null
+                ? List.of()
+                : product.getVariants().stream()
+                        .filter(v -> Boolean.TRUE.equals(v.getIsActive()) && v.getDeletedAt() == null)
+                        .map(productVariantMapper::toResponse)
+                        .toList();
+
+        return new ProductResponse(
+                detail.id(),
+                detail.uuidId(),
+                detail.title(),
+                detail.brand(),
+                detail.description(),
+                detail.material(),
+                detail.care(),
+                detail.basePrice(),
+                detail.originalPrice(),
+                detail.discountPercent(),
+                detail.rating(),
+                detail.reviewCount(),
+                detail.isNew(),
+                detail.isFeatured(),
+                detail.createdAt(),
+                detail.updatedAt(),
+                detail.images(),
+                activeVariants,
+                detail.subcategory()
+        );
     }
 
     @Override
@@ -185,7 +217,7 @@ public class ProductServiceImpl implements ProductService {
                 .and(ProductSpecification.isFeatured(filter.getIsFeatured()))
                 .and(ProductSpecification.minPrice(filter.getMinPrice()))
                 .and(ProductSpecification.maxPrice(filter.getMaxPrice()))
-                .and(ProductSpecification.hasSizes(filter.getSizes()));
+                .and(ProductSpecification.hasSizes(filter.getSizes(), publicAccess));
 
         if (publicAccess) {
             specification = specification.and(ProductSpecification.isActive(true));
@@ -236,7 +268,7 @@ public class ProductServiceImpl implements ProductService {
         List<Product> exclusiveProducts = fillProducts(
                 productRepository.findAll(exclusiveSpec, pageable).getContent(),
                 limit,
-                exclusiveSpec
+                baseSpec
         );
         List<Product> bestSellingProducts = fillProducts(
                 productRepository.findBestSellingProducts(limit),

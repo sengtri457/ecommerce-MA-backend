@@ -20,6 +20,11 @@ import com.ma.backend.modules.order.repository.OrderRepository;
 import com.ma.backend.modules.order.repository.OrderStatusHistoryRepository;
 import com.ma.backend.modules.order.service.OrderService;
 import com.ma.backend.modules.order.service.OrderStatusTransitionPolicy;
+import com.ma.backend.modules.payment.entity.PaymentStatusHistory;
+import com.ma.backend.modules.payment.entity.PaymentTransaction;
+import com.ma.backend.modules.payment.enums.PaymentStatus;
+import com.ma.backend.modules.payment.repository.PaymentStatusHistoryRepository;
+import com.ma.backend.modules.payment.repository.PaymentTransactionRepository;
 import com.ma.backend.modules.user.entity.User;
 import com.ma.backend.modules.user.repository.UserRepository;
 import com.ma.backend.security.service.CurrentUserService;
@@ -46,6 +51,8 @@ public class OrderServiceImpl implements OrderService {
 
     private final OrderRepository orderRepository;
     private final OrderStatusHistoryRepository orderStatusHistoryRepository;
+    private final PaymentTransactionRepository paymentTransactionRepository;
+    private final PaymentStatusHistoryRepository paymentStatusHistoryRepository;
     private final UserRepository userRepository;
     private final InventoryReservationService inventoryReservationService;
     private final OrderStatusTransitionPolicy transitionPolicy;
@@ -87,6 +94,7 @@ public class OrderServiceImpl implements OrderService {
 
         String reason = extractNote(request, "Cancelled by customer");
         releaseActiveReservationsIfPresent(order.getId(), reason);
+        cancelPendingPaymentsIfPresent(order.getId(), "CUSTOMER_CANCEL", reason);
 
         order.setStatus(OrderStatus.CANCELLED);
         Order saved = orderRepository.save(order);
@@ -151,6 +159,7 @@ public class OrderServiceImpl implements OrderService {
 
         String reason = extractNote(request, "Cancelled by administrator");
         releaseActiveReservationsIfPresent(order.getId(), reason);
+        cancelPendingPaymentsIfPresent(order.getId(), "ADMIN_CANCEL", reason);
 
         order.setStatus(OrderStatus.CANCELLED);
         Order saved = orderRepository.save(order);
@@ -238,6 +247,36 @@ public class OrderServiceImpl implements OrderService {
         // Only expire active holds; consumed reservations on paid orders remain committed.
         if (hasActiveReservations(orderId)) {
             inventoryReservationService.expireByOrderId(orderId, reason);
+        }
+    }
+
+    private void cancelPendingPaymentsIfPresent(UUID orderId, String source, String reason) {
+        List<PaymentTransaction> lockedPayments = paymentTransactionRepository.findByOrderIdForUpdate(orderId);
+        if (lockedPayments == null || lockedPayments.isEmpty()) {
+            return;
+        }
+
+        Instant now = Instant.now();
+        String truncatedReason = reason != null && reason.length() > 255 ? reason.substring(0, 255) : reason;
+        for (PaymentTransaction payment : lockedPayments) {
+            if (payment.getStatus() != PaymentStatus.PENDING) {
+                continue;
+            }
+            PaymentStatus targetStatus = (payment.getExpiresAt() != null && !payment.getExpiresAt().isAfter(now))
+                    ? PaymentStatus.EXPIRED
+                    : PaymentStatus.FAILED;
+            payment.setStatus(targetStatus);
+            payment.setFailedAt(now);
+            payment.setFailureReason(truncatedReason);
+            PaymentTransaction saved = paymentTransactionRepository.save(payment);
+
+            PaymentStatusHistory entry = new PaymentStatusHistory();
+            entry.setPayment(saved);
+            entry.setFromStatus(PaymentStatus.PENDING.name());
+            entry.setToStatus(targetStatus.name());
+            entry.setSource(source);
+            entry.setNote(reason);
+            paymentStatusHistoryRepository.save(entry);
         }
     }
 

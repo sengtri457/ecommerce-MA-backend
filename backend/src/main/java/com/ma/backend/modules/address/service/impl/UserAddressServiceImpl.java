@@ -93,7 +93,7 @@ public class UserAddressServiceImpl implements UserAddressService {
         UserAddress existingAddress = userAddressRepository.findByIdAndUserId(
                 addressId,
                 currentUserService.getUserId()).orElseThrow(
-                () -> new ResourceNotFoundException("Cannot update, address not found.")
+                () -> new ResourceNotFoundException("Address not found.")
         );
 
         if (existingAddress.isDefault()) {
@@ -136,7 +136,7 @@ public class UserAddressServiceImpl implements UserAddressService {
         UserAddress address = userAddressRepository.findByIdAndUserId(
                 addressId,
                 userId).orElseThrow(
-                () -> new ResourceNotFoundException("Cannot update, address not found.")
+                () -> new ResourceNotFoundException("Address not found.")
         );
 
         return addressMapper.toResponse(address);

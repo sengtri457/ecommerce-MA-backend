@@ -5,9 +5,12 @@ import com.ma.backend.common.exception.ResourceNotFoundException;
 import com.ma.backend.common.storage.StorageService;
 import com.ma.backend.common.storage.SupabaseProperties;
 import com.ma.backend.modules.catalog.dto.request.AdminDeletedProductFilterRequest;
+import com.ma.backend.modules.catalog.dto.request.ProductFilterRequest;
 import com.ma.backend.modules.catalog.dto.request.ProductVariantRequest;
 import com.ma.backend.modules.catalog.dto.request.ReorderRequest;
 import com.ma.backend.modules.catalog.dto.response.AdminDeletedProductResponse;
+import com.ma.backend.modules.catalog.dto.response.HomePageProductResponse;
+import com.ma.backend.modules.catalog.dto.response.ProductResponse;
 import com.ma.backend.modules.catalog.dto.response.ProductVariantResponse;
 import com.ma.backend.modules.catalog.entity.Product;
 import com.ma.backend.modules.catalog.entity.ProductImage;
@@ -404,6 +407,79 @@ class ProductServiceImplTest {
 
         assertEquals(2, img1.getDisplayOrder());
         assertEquals(1, img2.getDisplayOrder());
+    }
+
+    @Test
+    void productFilterRequestDefaultsIsNewToNullForFullCatalogBrowsing() {
+        ProductFilterRequest filter = new ProductFilterRequest();
+        assertNull(filter.getIsNew());
+    }
+
+    @Test
+    void getProductFiltersInactiveVariantsForPublicAccessButPreservesThemForAdmin() {
+        Product product = createProduct(1, true, null);
+        product.setUuidId(UUID.randomUUID());
+        ProductVariant activeVariant = createVariant(UUID.randomUUID(), product, null);
+        activeVariant.setIsActive(true);
+        ProductVariant inactiveVariant = createVariant(UUID.randomUUID(), product, null);
+        inactiveVariant.setSku("SKU-INACTIVE");
+        inactiveVariant.setIsActive(false);
+        product.addVariant(activeVariant);
+        product.addVariant(inactiveVariant);
+
+        ProductVariantResponse activeResponse = new ProductVariantResponse(
+                activeVariant.getId(), "SKU-1", "Black", "#000000", "M", 5, null, Instant.now()
+        );
+        ProductVariantResponse inactiveResponse = new ProductVariantResponse(
+                inactiveVariant.getId(), "SKU-INACTIVE", "Black", "#000000", "XL", 5, null, Instant.now()
+        );
+        ProductResponse detailResponse = new ProductResponse(
+                1, product.getUuidId(), "Coat", "MA", null, null, null,
+                new BigDecimal("100.00"), new BigDecimal("120.00"), 17,
+                new BigDecimal("5.0"), 0, false, false,
+                Instant.now(), Instant.now(), List.of(),
+                List.of(activeResponse, inactiveResponse), null
+        );
+
+        when(productRepository.findProductDetail(1)).thenReturn(Optional.of(product));
+        when(productMapper.toDetailResponse(product)).thenReturn(detailResponse);
+        when(productVariantMapper.toResponse(activeVariant)).thenReturn(activeResponse);
+
+        ProductResponse publicResult = productService.getProduct(1, true);
+        assertEquals(1, publicResult.variants().size());
+        assertEquals("SKU-1", publicResult.variants().getFirst().sku());
+
+        ProductResponse adminResult = productService.getProduct(1, false);
+        assertEquals(2, adminResult.variants().size());
+    }
+
+    @Test
+    void homepageExclusiveProductsFallBackToActiveCatalogWhenFeaturedAreScarce() {
+        Product featured = createProduct(1, true, null);
+        featured.setIsFeatured(true);
+        Product nonFeatured = createProduct(2, true, null);
+        nonFeatured.setIsFeatured(false);
+
+        when(productRepository.findAll(ArgumentMatchers.<Specification<Product>>any(), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(featured)))
+                .thenReturn(new PageImpl<>(List.of(nonFeatured)))
+                .thenReturn(new PageImpl<>(List.of(featured)));
+        when(productRepository.findBestSellingProducts(2)).thenReturn(List.of());
+        when(productMapper.toResponse(any(Product.class))).thenAnswer(inv -> {
+            Product p = inv.getArgument(0);
+            return new ProductResponse(
+                    p.getId(), p.getUuidId(), "Product " + p.getId(), "MA", null, null, null,
+                    new BigDecimal("50.00"), new BigDecimal("50.00"), 0,
+                    new BigDecimal("5.0"), 0, false, Boolean.TRUE.equals(p.getIsFeatured()),
+                    Instant.now(), Instant.now(), List.of(), null, null
+            );
+        });
+
+        HomePageProductResponse response = productService.getProductsForHomepage(2);
+
+        assertEquals(2, response.exclusiveProducts().size());
+        assertEquals(1, response.exclusiveProducts().get(0).id());
+        assertEquals(2, response.exclusiveProducts().get(1).id());
     }
 
     private Product createProduct(Integer id, boolean isActive, Instant deletedAt) {
