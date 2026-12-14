@@ -12,6 +12,8 @@ import com.ma.backend.modules.inventory.entity.InventoryReservation;
 import com.ma.backend.modules.order.entity.Order;
 import com.ma.backend.modules.order.entity.OrderItem;
 import com.ma.backend.modules.order.entity.OrderStatusHistory;
+import com.ma.backend.modules.payment.entity.PaymentStatusHistory;
+import com.ma.backend.modules.payment.entity.PaymentTransaction;
 import com.ma.backend.modules.user.entity.User;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -61,6 +63,8 @@ class FlywayMigrationVerificationTest {
             Order.class,
             OrderItem.class,
             OrderStatusHistory.class,
+            PaymentTransaction.class,
+            PaymentStatusHistory.class,
             Department.class,
             Category.class,
             Subcategory.class,
@@ -79,6 +83,7 @@ class FlywayMigrationVerificationTest {
         assertTrue(migrations.containsKey("V1_3__schema_constraints_and_indexes.sql"));
         assertTrue(migrations.containsKey("V1_4__inventory_reservations.sql"));
         assertTrue(migrations.containsKey("V1_5__order_idempotency_key.sql"));
+        assertTrue(migrations.containsKey("V1_6__payment_transactions.sql"));
 
         List<MigrationVersion> versions = new ArrayList<>();
         Set<MigrationVersion> seen = new HashSet<>();
@@ -172,6 +177,28 @@ class FlywayMigrationVerificationTest {
         assertNotNull(v15);
         assertTrue(v15.contains("idempotency_key"));
         assertTrue(v15.contains("uq_orders_customer_idempotency_key"));
+    }
+
+    @Test
+    void v16MigrationAddsPaymentTablesRlsAndIndexes() throws IOException {
+        String v16 = loadMigrations().get("V1_6__payment_transactions.sql");
+        assertNotNull(v16);
+
+        List<String> expectedTokens = List.of(
+                "CREATE TABLE IF NOT EXISTS payment_transactions",
+                "CREATE TABLE IF NOT EXISTS payment_status_history",
+                "chk_payment_tx_amount_positive",
+                "chk_payment_tx_status_valid",
+                "chk_payment_tx_currency_valid",
+                "uq_payment_tx_active_pending_order",
+                "uq_payment_tx_provider_tx_id",
+                "idx_payment_tx_pending_expiry",
+                "ALTER TABLE payment_transactions ENABLE ROW LEVEL SECURITY",
+                "ALTER TABLE payment_status_history ENABLE ROW LEVEL SECURITY"
+        );
+        for (String token : expectedTokens) {
+            assertTrue(v16.contains(token), "V1_6 missing expected token: " + token);
+        }
     }
 
     @Test
