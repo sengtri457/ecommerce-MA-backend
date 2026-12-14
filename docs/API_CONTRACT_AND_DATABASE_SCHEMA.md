@@ -297,15 +297,32 @@ Example `POST /api/v1/address` request (`AddressRequest`):
 | `POST` | `/api/v1/admin/orders/{orderId}/cancel` | `UUID` | Optional `OrderActionNoteRequest` -> `200 OK` (`CANCELLED`) | Implemented |
 | `POST` | `/api/v1/admin/orders/{orderId}/refund` | `UUID` | Optional `OrderActionNoteRequest` -> `200 OK` (`REFUNDED`) | Implemented |
 
+### 2.12 Bakong KHQR Payments (`PaymentController`) — Authenticated Active User (UUID Principal)
+
+- **Authoritative verification:** NBC Bakong Open API uses server-side pull verification (`POST /v1/check_transaction_by_md5` with bearer authentication) rather than an unverified webhook callback. `POST /api/v1/payments/khqr/verify/{orderId}` accepts no payment-proof request body; amount, currency, merchant account ID, bill number, and provider transaction ID uniqueness are validated strictly against the provider response before transitioning order status to `PAID`.
+
+| Method | Path | ID Type | Request / Response | Status |
+|---|---|---|---|---|
+| `POST` | `/api/v1/payments/khqr/initiate` | — | `InitiateKhqrPaymentRequest` (`orderId`, optional `currency`) -> `201 Created` (`KhqrPaymentResponse`) | Implemented |
+| `GET` | `/api/v1/payments/khqr/status/{orderId}` | `UUID` | `200 OK` (`SuccessResponse<KhqrPaymentResponse>`) | Implemented |
+| `POST` | `/api/v1/payments/khqr/verify/{orderId}` | `UUID` | Authoritative Bakong MD5 check -> `200 OK` (`SuccessResponse<KhqrPaymentResponse>`) | Implemented |
+
+### 2.13 Admin Payments (`AdminPaymentController`) — `ROLE_ADMIN` Only
+
+| Method | Path | ID Type | Request / Response | Status |
+|---|---|---|---|---|
+| `GET` | `/api/v1/admin/payments/{orderId}` | `UUID` | Redacted provider metadata & history -> `200 OK` (`AdminPaymentDetailResponse`) | Implemented |
+| `POST` | `/api/v1/admin/payments/{orderId}/reconcile` | `UUID` | Admin-triggered Bakong reconciliation -> `200 OK` (`AdminPaymentDetailResponse`) | Implemented |
+
 ---
 
 ## 3. Planned Endpoints (Not Yet Implemented)
 
-The modules below exist as database tables in `V1`–`V1_5` or backlog specifications and are **Planned** (not yet exposed by Spring controllers):
+The modules below exist as database tables in `V1`–`V1_6` or backlog specifications and are **Planned** (not yet exposed by Spring controllers):
 
-| Module | Planned Paths | Target Backlog Issue | Status |
+| Module | Planned Paths / Scope | Target Backlog Issue | Status |
 |---|---|---|---|
-| **Bakong KHQR Payments** | `POST /api/v1/payments/khqr/initiate`, `GET /api/v1/payments/khqr/status/{orderId}`, `POST /api/v1/payments/khqr/webhook` | `ECOM-009` (#20), `ECOM-010` (#21) | Planned |
+| **Payment Expiry Worker** | Scheduled background expiration & stock release (`PaymentExpiryWorker`) | `ECOM-010` (#21) | Planned |
 | **Courier & Delivery Tracking** | `/api/v1/courier/**`, `/api/v1/orders/{orderId}/tracking`, `/api/v1/admin/couriers/**` | `ECOM-011` (#22) – `ECOM-013` (#24) | Planned |
 | **Admin Analytics & Settings** | `/api/v1/admin/dashboard/**`, `/api/v1/admin/settings` | `ECOM-014` (#25) | Planned |
 | **API Keys & Webhooks** | `/api/v1/admin/api-keys/**`, `/api/v1/admin/webhooks/**` | `ECOM-015` (#26) | Planned |
