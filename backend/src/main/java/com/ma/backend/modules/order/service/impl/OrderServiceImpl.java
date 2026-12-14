@@ -25,6 +25,7 @@ import com.ma.backend.modules.payment.entity.PaymentTransaction;
 import com.ma.backend.modules.payment.enums.PaymentStatus;
 import com.ma.backend.modules.payment.repository.PaymentStatusHistoryRepository;
 import com.ma.backend.modules.payment.repository.PaymentTransactionRepository;
+import com.ma.backend.modules.payment.service.RefundService;
 import com.ma.backend.modules.user.entity.User;
 import com.ma.backend.modules.user.repository.UserRepository;
 import com.ma.backend.security.service.CurrentUserService;
@@ -57,6 +58,7 @@ public class OrderServiceImpl implements OrderService {
     private final InventoryReservationService inventoryReservationService;
     private final OrderStatusTransitionPolicy transitionPolicy;
     private final CurrentUserService currentUserService;
+    private final RefundService refundService;
 
     @Override
     @Transactional(readOnly = true)
@@ -170,7 +172,20 @@ public class OrderServiceImpl implements OrderService {
     @Override
     @Transactional
     public OrderDetailResponse refundOrder(UUID orderId, OrderActionNoteRequest request) {
-        return transitionAsAdmin(orderId, OrderStatus.REFUNDED, extractNote(request, "Order refunded"));
+        User admin = loadActiveCurrentUser();
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new ResourceNotFoundException("Order not found."));
+
+        OrderStatus previous = order.getStatus();
+        transitionPolicy.assertCanTransition(previous, OrderStatus.REFUNDED);
+
+        String note = extractNote(request, "Order refunded");
+        refundService.completeDirectAdminRefund(order, admin, note);
+
+        order.setStatus(OrderStatus.REFUNDED);
+        Order saved = orderRepository.save(order);
+        recordHistory(saved, previous, OrderStatus.REFUNDED, admin, note);
+        return toDetailResponse(saved);
     }
 
     @Override

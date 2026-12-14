@@ -14,6 +14,7 @@ import com.ma.backend.modules.order.entity.OrderItem;
 import com.ma.backend.modules.order.entity.OrderStatusHistory;
 import com.ma.backend.modules.payment.entity.PaymentStatusHistory;
 import com.ma.backend.modules.payment.entity.PaymentTransaction;
+import com.ma.backend.modules.payment.entity.RefundRequest;
 import com.ma.backend.modules.user.entity.User;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -65,6 +66,7 @@ class FlywayMigrationVerificationTest {
             OrderStatusHistory.class,
             PaymentTransaction.class,
             PaymentStatusHistory.class,
+            RefundRequest.class,
             Department.class,
             Category.class,
             Subcategory.class,
@@ -85,6 +87,7 @@ class FlywayMigrationVerificationTest {
         assertTrue(migrations.containsKey("V1_5__order_idempotency_key.sql"));
         assertTrue(migrations.containsKey("V1_6__payment_transactions.sql"));
         assertTrue(migrations.containsKey("V1_7__retire_legacy_khqr_expiry_function.sql"));
+        assertTrue(migrations.containsKey("V1_8__refund_requests_and_payment_refund_status.sql"));
 
         List<MigrationVersion> versions = new ArrayList<>();
         Set<MigrationVersion> seen = new HashSet<>();
@@ -207,6 +210,26 @@ class FlywayMigrationVerificationTest {
         String v17 = loadMigrations().get("V1_7__retire_legacy_khqr_expiry_function.sql");
         assertNotNull(v17);
         assertTrue(v17.contains("DROP FUNCTION IF EXISTS fn_release_expired_khqr_orders()"));
+    }
+
+    @Test
+    void v18MigrationAddsRefundLedgerAndPaymentRefundStatus() throws IOException {
+        String v18 = loadMigrations().get("V1_8__refund_requests_and_payment_refund_status.sql");
+        assertNotNull(v18);
+        List<String> expectedTokens = List.of(
+                "CREATE TABLE IF NOT EXISTS refund_requests",
+                "'REFUNDED'",
+                "chk_refund_req_amount_positive",
+                "chk_refund_req_currency_valid",
+                "chk_refund_req_status_valid",
+                "uq_refund_req_active_order",
+                "uq_refund_req_customer_idempotency",
+                "uq_refund_req_payout_ref",
+                "ALTER TABLE refund_requests ENABLE ROW LEVEL SECURITY"
+        );
+        for (String token : expectedTokens) {
+            assertTrue(v18.contains(token), "V1_8 missing expected token: " + token);
+        }
     }
 
     @Test

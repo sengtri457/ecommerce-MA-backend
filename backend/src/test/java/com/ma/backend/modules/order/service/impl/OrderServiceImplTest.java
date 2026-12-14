@@ -23,6 +23,7 @@ import com.ma.backend.modules.payment.entity.PaymentTransaction;
 import com.ma.backend.modules.payment.enums.PaymentStatus;
 import com.ma.backend.modules.payment.repository.PaymentStatusHistoryRepository;
 import com.ma.backend.modules.payment.repository.PaymentTransactionRepository;
+import com.ma.backend.modules.payment.service.RefundService;
 import com.ma.backend.modules.user.entity.User;
 import com.ma.backend.modules.user.enums.Role;
 import com.ma.backend.modules.user.repository.UserRepository;
@@ -78,6 +79,9 @@ class OrderServiceImplTest {
     @Mock
     private CurrentUserService currentUserService;
 
+    @Mock
+    private RefundService refundService;
+
     private OrderServiceImpl orderService;
 
     @BeforeEach
@@ -90,7 +94,8 @@ class OrderServiceImplTest {
                 userRepository,
                 inventoryReservationService,
                 new OrderStatusTransitionPolicy(),
-                currentUserService
+                currentUserService,
+                refundService
         );
     }
 
@@ -263,6 +268,29 @@ class OrderServiceImplTest {
         OrderDetailResponse expired = orderService.expireUnpaidOrder(pendingOrderId, "Payment expired");
         assertEquals(OrderStatus.CANCELLED, expired.getStatus());
         verify(inventoryReservationService).expireByOrderId(pendingOrderId, "Payment expired");
+        verify(orderStatusHistoryRepository).save(any(OrderStatusHistory.class));
+    }
+
+    @Test
+    void adminRefundOrderDelegatesToRefundServiceAndRecordsRefundedOrder() {
+        UUID adminId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        User admin = user(adminId, Role.ROLE_ADMIN);
+        User customer = user(UUID.randomUUID(), Role.ROLE_CUSTOMER);
+        Order paidOrder = sampleOrder(orderId, customer, OrderStatus.PAID);
+
+        when(currentUserService.getUserId()).thenReturn(adminId);
+        when(userRepository.findById(adminId)).thenReturn(Optional.of(admin));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(paidOrder));
+        when(orderRepository.save(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(orderStatusHistoryRepository.findByOrderIdOrderByChangedAtDesc(orderId)).thenReturn(List.of());
+
+        OrderActionNoteRequest request = new OrderActionNoteRequest();
+        request.setNote("Damaged packaging");
+        OrderDetailResponse refunded = orderService.refundOrder(orderId, request);
+
+        assertEquals(OrderStatus.REFUNDED, refunded.getStatus());
+        verify(refundService).completeDirectAdminRefund(paidOrder, admin, "Damaged packaging");
         verify(orderStatusHistoryRepository).save(any(OrderStatusHistory.class));
     }
 
