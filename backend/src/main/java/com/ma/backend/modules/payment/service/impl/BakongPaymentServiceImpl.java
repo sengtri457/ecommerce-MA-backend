@@ -14,8 +14,10 @@ import com.ma.backend.modules.payment.client.BakongApiClient;
 import com.ma.backend.modules.payment.client.BakongTransactionCheckResult;
 import com.ma.backend.modules.payment.client.PaymentMetadataRedactor;
 import com.ma.backend.modules.payment.config.BakongProperties;
+import com.ma.backend.modules.payment.dto.request.AdminPaymentFilterRequest;
 import com.ma.backend.modules.payment.dto.request.InitiateKhqrPaymentRequest;
 import com.ma.backend.modules.payment.dto.response.AdminPaymentDetailResponse;
+import com.ma.backend.modules.payment.dto.response.AdminPaymentSummaryResponse;
 import com.ma.backend.modules.payment.dto.response.KhqrPaymentResponse;
 import com.ma.backend.modules.payment.dto.response.PaymentStatusHistoryResponse;
 import com.ma.backend.modules.payment.entity.PaymentStatusHistory;
@@ -31,8 +33,12 @@ import com.ma.backend.modules.payment.service.PaymentVerificationRateLimiter;
 import com.ma.backend.modules.user.entity.User;
 import com.ma.backend.modules.user.repository.UserRepository;
 import com.ma.backend.security.service.CurrentUserService;
+import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -40,7 +46,9 @@ import org.springframework.util.StringUtils;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -193,6 +201,42 @@ public class BakongPaymentServiceImpl implements BakongPaymentService {
         verificationRateLimiter.checkAndRecord("customer:" + customer.getId() + ":" + orderId);
         VerificationOutcome outcome = verifyPaymentInternal(orderId, customer.getId(), "CUSTOMER_VERIFY", false);
         return toPaymentResponse(outcome.payment(), outcome.orderStatus());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<AdminPaymentSummaryResponse> getAdminPayments(AdminPaymentFilterRequest filter, Pageable pageable) {
+        Specification<PaymentTransaction> spec = (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            if (filter != null) {
+                if (filter.getStatus() != null) {
+                    predicates.add(cb.equal(root.get("status"), filter.getStatus()));
+                }
+                if (filter.getOrderId() != null) {
+                    predicates.add(cb.equal(root.get("order").get("id"), filter.getOrderId()));
+                }
+                if (StringUtils.hasText(filter.getOrderNumber())) {
+                    predicates.add(cb.like(
+                            cb.lower(root.get("billNumber")),
+                            "%" + filter.getOrderNumber().trim().toLowerCase(Locale.ROOT) + "%"
+                    ));
+                }
+                if (StringUtils.hasText(filter.getCurrency())) {
+                    predicates.add(cb.equal(
+                            cb.upper(root.get("currency")),
+                            filter.getCurrency().trim().toUpperCase(Locale.ROOT)
+                    ));
+                }
+                if (filter.getCreatedFrom() != null) {
+                    predicates.add(cb.greaterThanOrEqualTo(root.get("createdAt"), filter.getCreatedFrom()));
+                }
+                if (filter.getCreatedTo() != null) {
+                    predicates.add(cb.lessThanOrEqualTo(root.get("createdAt"), filter.getCreatedTo()));
+                }
+            }
+            return cb.and(predicates.toArray(new Predicate[0]));
+        };
+        return paymentTransactionRepository.findAll(spec, pageable).map(this::toAdminSummaryResponse);
     }
 
     @Override
@@ -468,6 +512,25 @@ public class BakongPaymentServiceImpl implements BakongPaymentService {
                 .createdAt(tx.getCreatedAt())
                 .updatedAt(tx.getUpdatedAt())
                 .statusHistory(history)
+                .build();
+    }
+
+    private AdminPaymentSummaryResponse toAdminSummaryResponse(PaymentTransaction tx) {
+        return AdminPaymentSummaryResponse.builder()
+                .paymentId(tx.getId())
+                .orderId(tx.getOrder().getId())
+                .orderNumber(tx.getOrder().getOrderNumber())
+                .orderStatus(tx.getOrder().getStatus())
+                .paymentStatus(tx.getStatus())
+                .provider(tx.getProvider())
+                .amount(tx.getAmount())
+                .currency(tx.getCurrency())
+                .md5(tx.getKhqrMd5())
+                .providerTransactionId(tx.getProviderTransactionId())
+                .expiresAt(tx.getExpiresAt())
+                .verifiedAt(tx.getVerifiedAt())
+                .failedAt(tx.getFailedAt())
+                .createdAt(tx.getCreatedAt())
                 .build();
     }
 

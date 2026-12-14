@@ -10,6 +10,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.web.PageableHandlerMethodArgumentResolver;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.test.web.servlet.MockMvc;
@@ -43,6 +46,7 @@ class UserControllerTest {
                         new AdminUserController(userService)
                 )
                 .setControllerAdvice(new GlobalExceptionHandler())
+                .setCustomArgumentResolvers(new PageableHandlerMethodArgumentResolver())
                 .build();
     }
 
@@ -142,5 +146,24 @@ class UserControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{}"))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void adminListUsersReturnsPaginatedUsers() throws Exception {
+        UUID userId = UUID.randomUUID();
+        UserResponse user = UserResponse.builder()
+                .id(userId)
+                .email("buyer@test.com")
+                .role(Role.ROLE_CUSTOMER)
+                .active(true)
+                .build();
+
+        when(userService.getAdminUsers(any(), any()))
+                .thenReturn(new PageImpl<>(java.util.List.of(user), PageRequest.of(0, 20), 1));
+
+        mockMvc.perform(get("/api/v1/admin/users").param("searchTerm", "buyer"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.payload[0].email").value("buyer@test.com"));
     }
 }

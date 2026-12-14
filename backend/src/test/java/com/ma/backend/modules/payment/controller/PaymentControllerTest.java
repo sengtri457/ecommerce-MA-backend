@@ -5,6 +5,7 @@ import com.ma.backend.common.exception.GlobalExceptionHandler;
 import com.ma.backend.common.exception.PaymentProviderException;
 import com.ma.backend.modules.order.enums.OrderStatus;
 import com.ma.backend.modules.payment.dto.response.AdminPaymentDetailResponse;
+import com.ma.backend.modules.payment.dto.response.AdminPaymentSummaryResponse;
 import com.ma.backend.modules.payment.dto.response.KhqrPaymentResponse;
 import com.ma.backend.modules.payment.enums.PaymentStatus;
 import com.ma.backend.modules.payment.service.BakongPaymentService;
@@ -13,6 +14,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.web.PageableHandlerMethodArgumentResolver;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.test.web.servlet.MockMvc;
@@ -48,6 +52,7 @@ class PaymentControllerTest {
                         new AdminPaymentController(bakongPaymentService)
                 )
                 .setControllerAdvice(new GlobalExceptionHandler())
+                .setCustomArgumentResolvers(new PageableHandlerMethodArgumentResolver())
                 .build();
     }
 
@@ -123,6 +128,22 @@ class PaymentControllerTest {
 
         when(bakongPaymentService.getAdminPaymentDetail(orderId)).thenReturn(detail);
         when(bakongPaymentService.reconcileAdminPayment(orderId)).thenReturn(detail);
+        when(bakongPaymentService.getAdminPayments(any(), any())).thenReturn(
+                new PageImpl<>(List.of(AdminPaymentSummaryResponse.builder()
+                        .paymentId(paymentId)
+                        .orderId(orderId)
+                        .orderNumber("MA-1001")
+                        .orderStatus(OrderStatus.PAID)
+                        .paymentStatus(PaymentStatus.PAID)
+                        .amount(new BigDecimal("102.50"))
+                        .currency("USD")
+                        .build()), PageRequest.of(0, 20), 1)
+        );
+
+        mockMvc.perform(get("/api/v1/admin/payments"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.payload[0].paymentStatus").value("PAID"));
 
         mockMvc.perform(get("/api/v1/admin/payments/{orderId}", orderId))
                 .andExpect(status().isOk())

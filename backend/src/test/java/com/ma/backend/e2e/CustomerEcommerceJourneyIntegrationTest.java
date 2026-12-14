@@ -615,6 +615,26 @@ class CustomerEcommerceJourneyIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.payload.orderStatus").value("REFUNDED"))
                 .andExpect(jsonPath("$.payload.paymentStatus").value("REFUNDED"));
+
+        // Admin visibility APIs reflect user, payment REFUNDED state, and dashboard summary KPIs
+        mockMvc.perform(get("/api/v1/admin/users")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(2));
+
+        mockMvc.perform(get("/api/v1/admin/payments")
+                        .param("status", "REFUNDED")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1));
+
+        mockMvc.perform(get("/api/v1/admin/dashboard/summary")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.totalOrders").value(1))
+                .andExpect(jsonPath("$.payload.refundedOrders").value(1))
+                .andExpect(jsonPath("$.payload.completedRefundAmount").value(120.00))
+                .andExpect(jsonPath("$.payload.lowStockVariantCount").value(2));
     }
 
     @Test

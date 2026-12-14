@@ -87,3 +87,7 @@ cd backend
 | `PAYMENT_EXPIRY_MINUTES` | All | `15` | Order & reservation expiry TTL (minutes) |
 | `PAYMENT_EXPIRY_GRACE_SECONDS` | All | `30` | Grace window past expiry before auto-cancel |
 | `PAYMENT_EXPIRY_POLL_INTERVAL_MS` | All | `60000` | Delay between worker sweeps (ms) |
+| `REFUND_WINDOW_DAYS` | All | `7` | Customer refund eligibility window after payment (days) |
+| `PAYMENT_VERIFY_COOLDOWN_MS` | All | `3000` | Cooldown between customer KHQR verify requests (ms) |
+| `SUPABASE_CONNECT_TIMEOUT_MS` | All | `5000` | Supabase Storage HTTP connect timeout (ms) |
+| `SUPABASE_READ_TIMEOUT_MS` | All | `15000` | Supabase Storage HTTP read timeout (ms) |
