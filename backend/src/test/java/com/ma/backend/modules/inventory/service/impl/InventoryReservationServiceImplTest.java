@@ -232,6 +232,34 @@ class InventoryReservationServiceImplTest {
         assertThrows(ConflictException.class, () -> service.releaseReservations("k-consumed", "Too late"));
     }
 
+    @Test
+    void expireOverdueOrphanReservationsUsesCutoffAndRestoresStock() {
+        UUID variantId = UUID.randomUUID();
+        ProductVariant variant = activeVariant(variantId, activeProduct(6), "SKU-6", 2);
+        Instant cutoff = Instant.parse("2026-12-14T10:00:00Z");
+
+        InventoryReservation orphan = new InventoryReservation();
+        orphan.setId(UUID.randomUUID());
+        orphan.setReservationKey("orphan-1");
+        orphan.setOrderId(null);
+        orphan.setVariant(variant);
+        orphan.setQuantity(3);
+        orphan.setStatus(ReservationStatus.ACTIVE);
+        orphan.setExpiresAt(cutoff.minusSeconds(60));
+
+        when(reservationRepository.findExpiredOrphanActiveForUpdate(cutoff)).thenReturn(List.of(orphan));
+        when(productVariantRepository.findByIdForUpdate(variantId)).thenReturn(Optional.of(variant));
+        when(productVariantRepository.save(any(ProductVariant.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(reservationRepository.saveAll(anyList())).thenAnswer(inv -> inv.getArgument(0));
+
+        int expired = service.expireOverdueOrphanReservations(cutoff);
+
+        assertEquals(1, expired);
+        assertEquals(5, variant.getStockQuantity());
+        assertEquals(ReservationStatus.EXPIRED, orphan.getStatus());
+        verify(reservationRepository).findExpiredOrphanActiveForUpdate(cutoff);
+    }
+
     private User activeUser(UUID id) {
         User u = new User();
         u.setId(id);

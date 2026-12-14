@@ -9,7 +9,7 @@ import org.springframework.web.client.RestClient;
 import java.time.Duration;
 
 @Configuration
-@EnableConfigurationProperties({BakongProperties.class, PaymentExpiryProperties.class})
+@EnableConfigurationProperties({BakongProperties.class, PaymentExpiryProperties.class, RefundProperties.class})
 public class PaymentConfig {
 
     @Bean(name = "bakongRestClient")

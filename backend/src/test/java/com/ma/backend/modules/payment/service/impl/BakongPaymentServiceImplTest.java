@@ -2,6 +2,7 @@ package com.ma.backend.modules.payment.service.impl;
 
 import com.ma.backend.common.exception.BadRequestException;
 import com.ma.backend.common.exception.ConflictException;
+import com.ma.backend.common.exception.RateLimitExceededException;
 import com.ma.backend.common.exception.ResourceNotFoundException;
 import com.ma.backend.common.exception.UnauthorizedException;
 import com.ma.backend.modules.order.entity.Order;
@@ -21,6 +22,7 @@ import com.ma.backend.modules.payment.enums.PaymentStatus;
 import com.ma.backend.modules.payment.khqr.EmvKhqrPayloadGenerator;
 import com.ma.backend.modules.payment.repository.PaymentStatusHistoryRepository;
 import com.ma.backend.modules.payment.repository.PaymentTransactionRepository;
+import com.ma.backend.modules.payment.service.PaymentVerificationRateLimiter;
 import com.ma.backend.modules.user.entity.User;
 import com.ma.backend.modules.user.enums.Role;
 import com.ma.backend.modules.user.repository.UserRepository;
@@ -95,7 +97,8 @@ class BakongPaymentServiceImplTest {
                 bakongApiClient,
                 new PaymentMetadataRedactor(new ObjectMapper()),
                 orderService,
-                properties
+                properties,
+                new PaymentVerificationRateLimiter(0)
         );
 
         lenient().when(paymentTransactionRepository.save(any(PaymentTransaction.class)))
@@ -403,6 +406,42 @@ class BakongPaymentServiceImplTest {
         assertEquals(OrderStatus.PAID, detail.getOrderStatus());
         assertTrue(detail.getRedactedProviderMetadata().contains("da***@aclb"));
         verify(orderService).markOrderPaid(eq(orderId), eq("tx-admin-1"), any());
+    }
+
+    @Test
+    void rapidVerifyWithinCooldownRejectsBeforeCallingBakongApi() {
+        BakongPaymentServiceImpl rateLimitedService = new BakongPaymentServiceImpl(
+                orderRepository,
+                paymentTransactionRepository,
+                paymentStatusHistoryRepository,
+                userRepository,
+                currentUserService,
+                new EmvKhqrPayloadGenerator(),
+                bakongApiClient,
+                new PaymentMetadataRedactor(new ObjectMapper()),
+                orderService,
+                properties,
+                new PaymentVerificationRateLimiter(5000)
+        );
+
+        UUID customerId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        User customer = activeUser(customerId);
+        Order order = pendingOrder(orderId, customer, Instant.now().plusSeconds(600));
+        PaymentTransaction tx = pendingTx(order, Instant.now().plusSeconds(600));
+
+        when(currentUserService.getUserId()).thenReturn(customerId);
+        when(userRepository.findById(customerId)).thenReturn(Optional.of(customer));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
+        when(paymentTransactionRepository.findByOrderIdForUpdate(orderId)).thenReturn(List.of(tx));
+        when(bakongApiClient.checkTransactionByMd5(tx.getKhqrMd5())).thenReturn(new BakongTransactionCheckResult(
+                BakongTransactionCheckResult.Outcome.NOT_FOUND, 1, "Not found",
+                null, null, null, null, null, null, null, null
+        ));
+
+        rateLimitedService.verifyCustomerPayment(orderId);
+        assertThrows(RateLimitExceededException.class, () -> rateLimitedService.verifyCustomerPayment(orderId));
+        verify(bakongApiClient, org.mockito.Mockito.times(1)).checkTransactionByMd5(tx.getKhqrMd5());
     }
 
     private User activeUser(UUID id) {

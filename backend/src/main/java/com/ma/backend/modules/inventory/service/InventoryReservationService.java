@@ -4,6 +4,7 @@ import com.ma.backend.modules.inventory.dto.InventoryReservationSummary;
 import com.ma.backend.modules.inventory.dto.ReservationItemCommand;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -32,6 +33,8 @@ public interface InventoryReservationService {
     List<InventoryReservationSummary> expireByOrderId(UUID orderId, String reason);
 
     int expireOverdueReservations();
+
+    int expireOverdueOrphanReservations(Instant cutoff);
 
     List<InventoryReservationSummary> getReservationsByKey(String reservationKey);
 

@@ -3,6 +3,7 @@ package com.ma.backend.modules.user.service.impl;
 import com.ma.backend.common.exception.BadRequestException;
 import com.ma.backend.common.exception.ResourceNotFoundException;
 import com.ma.backend.common.exception.UnauthorizedException;
+import com.ma.backend.modules.user.dto.request.AdminUserFilterRequest;
 import com.ma.backend.modules.user.dto.request.AdminUserRoleUpdateRequest;
 import com.ma.backend.modules.user.dto.request.AdminUserStatusUpdateRequest;
 import com.ma.backend.modules.user.dto.request.UserProfileUpdateRequest;
@@ -16,9 +17,16 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mapstruct.factory.Mappers;
+import org.mockito.ArgumentMatchers;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -144,6 +152,22 @@ class UserServiceImplTest {
         when(userRepository.findById(unknownId)).thenReturn(Optional.empty());
 
         assertThrows(ResourceNotFoundException.class, () -> userService.getUserById(unknownId));
+    }
+
+    @Test
+    void getAdminUsersQueriesPagedUsersWithFilter() {
+        UUID userId = UUID.randomUUID();
+        User user = createUser(userId, Role.ROLE_CUSTOMER, true);
+        Pageable pageable = PageRequest.of(0, 20);
+        when(userRepository.findAll(ArgumentMatchers.<Specification<User>>any(), ArgumentMatchers.eq(pageable)))
+                .thenReturn(new PageImpl<>(List.of(user), pageable, 1));
+
+        AdminUserFilterRequest filter = new AdminUserFilterRequest();
+        filter.setRole(Role.ROLE_CUSTOMER);
+        Page<UserResponse> result = userService.getAdminUsers(filter, pageable);
+
+        assertEquals(1, result.getTotalElements());
+        assertEquals(userId, result.getContent().getFirst().getId());
     }
 
     private User createUser(UUID id, Role role, boolean active) {

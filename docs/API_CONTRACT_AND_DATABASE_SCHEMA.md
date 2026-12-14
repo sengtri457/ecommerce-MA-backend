@@ -30,12 +30,12 @@
       "payload": {}
     }
     ```
-  - **`PaginationResponse<T>`:**
+  - **`PaginationResponse<T>`:** Query parameter `?page=0` is 0-based (Spring `Pageable`), while response field `page` is 1-based (`page.getNumber() + 1`):
     ```json
     {
       "statusCode": 200,
       "message": "Products retrieved successfully",
-      "page": 0,
+      "page": 1,
       "size": 20,
       "totalElements": 1,
       "totalPages": 1,
@@ -209,6 +209,7 @@ Example `POST /api/v1/address` request (`AddressRequest`):
 
 | Method | Path | ID Type | Request / Response | Status |
 |---|---|---|---|---|
+| `GET` | `/api/v1/admin/users` | — | `AdminUserFilterRequest` + `Pageable` -> `200 OK` (`PaginationResponse<List<UserResponse>>`) | Implemented |
 | `GET` | `/api/v1/admin/users/{userId}` | `UUID` | `200 OK` (`SuccessResponse<UserResponse>`) | Implemented |
 | `PATCH` | `/api/v1/admin/users/{userId}/role` | `UUID` | `AdminUserRoleUpdateRequest` (`role`, `reason`) -> `200 OK` | Implemented |
 | `PATCH` | `/api/v1/admin/users/{userId}/status` | `UUID` | `AdminUserStatusUpdateRequest` (`active`, `reason`) -> `200 OK` | Implemented |
@@ -311,17 +312,42 @@ Example `POST /api/v1/address` request (`AddressRequest`):
 
 | Method | Path | ID Type | Request / Response | Status |
 |---|---|---|---|---|
+| `GET` | `/api/v1/admin/payments` | — | `AdminPaymentFilterRequest` + `Pageable` -> `200 OK` (`PaginationResponse<List<AdminPaymentSummaryResponse>>`) | Implemented |
 | `GET` | `/api/v1/admin/payments/{orderId}` | `UUID` | Redacted provider metadata & history -> `200 OK` (`AdminPaymentDetailResponse`) | Implemented |
 | `POST` | `/api/v1/admin/payments/{orderId}/reconcile` | `UUID` | Admin-triggered Bakong reconciliation -> `200 OK` (`AdminPaymentDetailResponse`) | Implemented |
+
+### 2.14 Customer Refunds (`CustomerRefundController`) — Authenticated Active User (UUID Principal)
+
+| Method | Path | ID Type | Request / Response | Status |
+|---|---|---|---|---|
+| `POST` | `/api/v1/orders/{orderId}/refund-request` | `UUID` | `Idempotency-Key` + `CreateRefundRequest` -> `201 Created` (`SuccessResponse<RefundResponse>`) | Implemented |
+| `GET` | `/api/v1/orders/{orderId}/refund-request` | `UUID` | `200 OK` (`SuccessResponse<RefundResponse>`) | Implemented |
+| `GET` | `/api/v1/refunds` | — | Optional `status` + `Pageable` -> `200 OK` (`PaginationResponse<List<RefundResponse>>`) | Implemented |
+
+### 2.15 Admin Refunds (`AdminRefundController`) — `ROLE_ADMIN` Only
+
+| Method | Path | ID Type | Request / Response | Status |
+|---|---|---|---|---|
+| `GET` | `/api/v1/admin/refunds` | — | `RefundFilterRequest` + `Pageable` -> `200 OK` (`PaginationResponse<List<RefundResponse>>`) | Implemented |
+| `GET` | `/api/v1/admin/refunds/{refundId}` | `UUID` | `200 OK` (`SuccessResponse<RefundResponse>`) | Implemented |
+| `POST` | `/api/v1/admin/refunds/{refundId}/approve` | `UUID` | Optional `AdminRefundReviewRequest` -> `200 OK` (`SuccessResponse<RefundResponse>`) | Implemented |
+| `POST` | `/api/v1/admin/refunds/{refundId}/reject` | `UUID` | `AdminRefundRejectRequest` -> `200 OK` (`SuccessResponse<RefundResponse>`) | Implemented |
+| `POST` | `/api/v1/admin/refunds/{refundId}/complete` | `UUID` | `CompleteRefundRequest` (`payoutReference`, `restockInventory`) -> `200 OK` (`SuccessResponse<RefundResponse>`) | Implemented |
+
+### 2.16 Admin Dashboard (`AdminDashboardController`) — `ROLE_ADMIN` Only
+
+| Method | Path | ID Type | Request / Response | Status |
+|---|---|---|---|---|
+| `GET` | `/api/v1/admin/dashboard/summary` | — | Optional `lowStockThreshold` (default `5`) -> `200 OK` (`SuccessResponse<AdminCommerceSummaryResponse>`) | Implemented |
 
 ---
 
 ## 3. Planned Endpoints (Not Yet Implemented)
 
-The modules below exist as database tables in `V1`–`V1_7` or backlog specifications and are **Planned** (not yet exposed by Spring controllers):
+Core commerce scope ends at **Checkout -> Bakong KHQR Payment -> Customer Refund** (`V1`–`V1_8`). The modules below exist in base migrations but are deferred outside the core v1 scope:
 
 | Module | Planned Paths / Scope | Target Backlog Issue | Status |
 |---|---|---|---|
-| **Courier & Delivery Tracking** | `/api/v1/courier/**`, `/api/v1/orders/{orderId}/tracking`, `/api/v1/admin/couriers/**` | `ECOM-011` (#22) – `ECOM-013` (#24) | Planned |
-| **Admin Analytics & Settings** | `/api/v1/admin/dashboard/**`, `/api/v1/admin/settings` | `ECOM-014` (#25) | Planned |
-| **API Keys & Webhooks** | `/api/v1/admin/api-keys/**`, `/api/v1/admin/webhooks/**` | `ECOM-015` (#26) | Planned |
+| **Courier & Delivery Tracking (Deferred)** | `/api/v1/courier/**`, `/api/v1/orders/{orderId}/tracking`, `/api/v1/admin/couriers/**` | `ECOM-011` (#22) – `ECOM-013` (#24) (Descoped) | Planned |
+| **Admin Store Settings (Optional)** | `/api/v1/admin/settings` | `ECOM-014` (#25) | Planned |
+| **API Keys & Webhooks (Deferred)** | `/api/v1/admin/api-keys/**`, `/api/v1/admin/webhooks/**` | `ECOM-015` (#26) (Descoped) | Planned |

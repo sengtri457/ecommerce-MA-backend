@@ -1,5 +1,6 @@
 package com.ma.backend.e2e;
 
+import com.ma.backend.config.RequestIdFilter;
 import com.ma.backend.modules.payment.client.BakongApiClient;
 import com.ma.backend.modules.payment.client.BakongTransactionCheckResult;
 import jakarta.servlet.Filter;
@@ -50,6 +51,9 @@ class CustomerEcommerceJourneyIntegrationTest {
     private WebApplicationContext webApplicationContext;
 
     @Autowired
+    private RequestIdFilter requestIdFilter;
+
+    @Autowired
     @Qualifier("springSecurityFilterChain")
     private Filter springSecurityFilterChain;
 
@@ -80,7 +84,7 @@ class CustomerEcommerceJourneyIntegrationTest {
     @BeforeEach
     void setUp() {
         mockMvc = MockMvcBuilders.webAppContextSetup(webApplicationContext)
-                .addFilters(springSecurityFilterChain)
+                .addFilters(requestIdFilter, springSecurityFilterChain)
                 .build();
 
         ResourceDatabasePopulator populator = new ResourceDatabasePopulator(
@@ -155,6 +159,7 @@ class CustomerEcommerceJourneyIntegrationTest {
 
     @AfterEach
     void tearDown() {
+        jdbcTemplate.execute("DROP TABLE IF EXISTS refund_requests");
         jdbcTemplate.execute("DROP TABLE IF EXISTS payment_status_history");
         jdbcTemplate.execute("DROP TABLE IF EXISTS payment_transactions");
         jdbcTemplate.execute("DROP TABLE IF EXISTS inventory_reservations");
@@ -193,9 +198,12 @@ class CustomerEcommerceJourneyIntegrationTest {
                         .header("Access-Control-Request-Method", "POST"))
                 .andExpect(status().isForbidden());
 
-        // 2. Unauthenticated protected route fails with 401
+        // 2. Unauthenticated protected route fails with 401 and emits correlation & security headers
         mockMvc.perform(get("/api/v1/users/me"))
-                .andExpect(status().isUnauthorized());
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().exists(RequestIdFilter.REQUEST_ID_HEADER))
+                .andExpect(header().string("X-Content-Type-Options", "nosniff"))
+                .andExpect(header().string("X-Frame-Options", "DENY"));
 
         // 3. Browse public taxonomy and full catalog (no isNew default hiding non-new items)
         mockMvc.perform(get("/api/v1/catalog/departments"))
@@ -489,6 +497,230 @@ class CustomerEcommerceJourneyIntegrationTest {
                 Integer.class,
                 orderUuid
         ));
+    }
+
+    @Test
+    void fullCustomerJourneyPaidOrderToCustomerRefundRequestAdminApprovalCompletionAndRestock() throws Exception {
+        UUID customerId = UUID.randomUUID();
+        String customerToken = "supabase-e2e-refund-customer";
+        stubSupabaseJwt(customerToken, customerId, "refund.buyer@example.com", "Refund Buyer");
+
+        UUID adminId = UUID.randomUUID();
+        String adminToken = "supabase-e2e-refund-admin";
+        stubSupabaseJwt(adminToken, adminId, "admin.refund@example.com", "Admin User");
+        jdbcTemplate.update(
+                "INSERT INTO users (id, email, full_name, tier, role, is_active) VALUES (?, 'admin.refund@example.com', 'Admin User', 'Member', 'ROLE_ADMIN', TRUE)",
+                adminId
+        );
+
+        String shippingAddressId = createDefaultAddress(customerToken);
+        addToCart(customerToken, activeVariantAId, 2);
+        JsonNode orderPayload = placeOrder(customerToken, shippingAddressId, "idem-refund-order-1");
+        String orderId = orderPayload.path("orderId").asString();
+        String orderNumber = orderPayload.path("orderNumber").asString();
+        assertEquals(3, currentVariantStock(activeVariantAId));
+
+        MvcResult khqrResult = mockMvc.perform(post("/api/v1/payments/khqr/initiate")
+                        .header("Authorization", "Bearer " + customerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"orderId\": \"" + orderId + "\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String md5 = readPayload(khqrResult).path("md5").asString();
+
+        when(bakongApiClient.checkTransactionByMd5(md5)).thenReturn(new BakongTransactionCheckResult(
+                BakongTransactionCheckResult.Outcome.PAID,
+                0,
+                "Success",
+                "bk-e2e-refund-tx-1",
+                "dara@aclb",
+                "ma_atelier@bkrt",
+                "USD",
+                new BigDecimal("120.00"),
+                orderNumber,
+                1718000000000L,
+                1718000001000L
+        ));
+
+        mockMvc.perform(post("/api/v1/payments/khqr/verify/{orderId}", orderId)
+                        .header("Authorization", "Bearer " + customerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.orderStatus").value("PAID"));
+
+        // Customer submits refund request (idempotent)
+        String refundReqBody = "{\"reason\":\"Wrong coat size\",\"customerRefundAccount\":\"dara@aclb\"}";
+        MvcResult refundCreateResult = mockMvc.perform(post("/api/v1/orders/{orderId}/refund-request", orderId)
+                        .header("Authorization", "Bearer " + customerToken)
+                        .header("Idempotency-Key", "idem-ref-req-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(refundReqBody))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.payload.status").value("REQUESTED"))
+                .andExpect(jsonPath("$.payload.amount").value(120.00))
+                .andReturn();
+        String refundId = readPayload(refundCreateResult).path("refundId").asString();
+
+        // Retry with same Idempotency-Key returns same refundId
+        mockMvc.perform(post("/api/v1/orders/{orderId}/refund-request", orderId)
+                        .header("Authorization", "Bearer " + customerToken)
+                        .header("Idempotency-Key", "idem-ref-req-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(refundReqBody))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.payload.refundId").value(refundId));
+
+        // Customer cannot call admin approve (403)
+        mockMvc.perform(post("/api/v1/admin/refunds/{refundId}/approve", refundId)
+                        .header("Authorization", "Bearer " + customerToken))
+                .andExpect(status().isForbidden());
+
+        // Admin approves refund
+        mockMvc.perform(post("/api/v1/admin/refunds/{refundId}/approve", refundId)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"note\":\"Approved for return\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.status").value("APPROVED"));
+
+        // Admin completes refund with payout reference & restock
+        String completeBody = "{\"payoutReference\":\"BK-PAYOUT-E2E-1\",\"restockInventory\":true,\"note\":\"Transferred via Bakong\"}";
+        mockMvc.perform(post("/api/v1/admin/refunds/{refundId}/complete", refundId)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(completeBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.status").value("COMPLETED"))
+                .andExpect(jsonPath("$.payload.orderStatus").value("REFUNDED"))
+                .andExpect(jsonPath("$.payload.paymentStatus").value("REFUNDED"))
+                .andExpect(jsonPath("$.payload.restockInventory").value(true));
+
+        // Idempotent repeat complete does not double-restock
+        mockMvc.perform(post("/api/v1/admin/refunds/{refundId}/complete", refundId)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(completeBody))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.status").value("COMPLETED"));
+
+        assertEquals(5, currentVariantStock(activeVariantAId));
+
+        mockMvc.perform(get("/api/v1/orders/{orderId}/refund-request", orderId)
+                        .header("Authorization", "Bearer " + customerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.status").value("COMPLETED"))
+                .andExpect(jsonPath("$.payload.payoutReference").value("BK-PAYOUT-E2E-1"));
+
+        mockMvc.perform(get("/api/v1/payments/khqr/status/{orderId}", orderId)
+                        .header("Authorization", "Bearer " + customerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.orderStatus").value("REFUNDED"))
+                .andExpect(jsonPath("$.payload.paymentStatus").value("REFUNDED"));
+
+        // Admin visibility APIs reflect user, payment REFUNDED state, and dashboard summary KPIs
+        mockMvc.perform(get("/api/v1/admin/users")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(2));
+
+        mockMvc.perform(get("/api/v1/admin/payments")
+                        .param("status", "REFUNDED")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1));
+
+        mockMvc.perform(get("/api/v1/admin/dashboard/summary")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.totalOrders").value(1))
+                .andExpect(jsonPath("$.payload.refundedOrders").value(1))
+                .andExpect(jsonPath("$.payload.completedRefundAmount").value(120.00))
+                .andExpect(jsonPath("$.payload.lowStockVariantCount").value(2));
+    }
+
+    @Test
+    void customerRefundRejectionAllowsSubsequentRetryAndProtectsNonPaidOrders() throws Exception {
+        UUID customerId = UUID.randomUUID();
+        String customerToken = "supabase-e2e-reject-customer";
+        stubSupabaseJwt(customerToken, customerId, "reject.buyer@example.com", "Reject Buyer");
+
+        UUID adminId = UUID.randomUUID();
+        String adminToken = "supabase-e2e-reject-admin";
+        stubSupabaseJwt(adminToken, adminId, "admin.reject@example.com", "Admin Reject");
+        jdbcTemplate.update(
+                "INSERT INTO users (id, email, full_name, tier, role, is_active) VALUES (?, 'admin.reject@example.com', 'Admin Reject', 'Member', 'ROLE_ADMIN', TRUE)",
+                adminId
+        );
+
+        String shippingAddressId = createDefaultAddress(customerToken);
+        addToCart(customerToken, activeVariantAId, 1);
+        JsonNode orderPayload = placeOrder(customerToken, shippingAddressId, "idem-reject-order-1");
+        String orderId = orderPayload.path("orderId").asString();
+        String orderNumber = orderPayload.path("orderNumber").asString();
+
+        // PAYMENT_PENDING order cannot request refund
+        mockMvc.perform(post("/api/v1/orders/{orderId}/refund-request", orderId)
+                        .header("Authorization", "Bearer " + customerToken)
+                        .header("Idempotency-Key", "idem-unpaid-ref")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"Not paid yet\"}"))
+                .andExpect(status().isConflict());
+
+        // Pay the order
+        MvcResult khqrResult = mockMvc.perform(post("/api/v1/payments/khqr/initiate")
+                        .header("Authorization", "Bearer " + customerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"orderId\": \"" + orderId + "\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String md5 = readPayload(khqrResult).path("md5").asString();
+
+        when(bakongApiClient.checkTransactionByMd5(md5)).thenReturn(new BakongTransactionCheckResult(
+                BakongTransactionCheckResult.Outcome.PAID,
+                0,
+                "Success",
+                "bk-e2e-reject-tx-1",
+                "dara@aclb",
+                "ma_atelier@bkrt",
+                "USD",
+                new BigDecimal("62.50"),
+                orderNumber,
+                1718000000000L,
+                1718000001000L
+        ));
+        mockMvc.perform(post("/api/v1/payments/khqr/verify/{orderId}", orderId)
+                        .header("Authorization", "Bearer " + customerToken))
+                .andExpect(status().isOk());
+
+        // Submit and reject
+        MvcResult firstRef = mockMvc.perform(post("/api/v1/orders/{orderId}/refund-request", orderId)
+                        .header("Authorization", "Bearer " + customerToken)
+                        .header("Idempotency-Key", "idem-ref-first")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"First reason\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String firstRefundId = readPayload(firstRef).path("refundId").asString();
+
+        mockMvc.perform(post("/api/v1/admin/refunds/{refundId}/reject", firstRefundId)
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"note\":\"Need receipt photo\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.status").value("REJECTED"));
+
+        // Customer can submit a fresh refund request after rejection
+        mockMvc.perform(post("/api/v1/orders/{orderId}/refund-request", orderId)
+                        .header("Authorization", "Bearer " + customerToken)
+                        .header("Idempotency-Key", "idem-ref-second")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"Attached photo proof\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.payload.status").value("REQUESTED"));
+
+        mockMvc.perform(get("/api/v1/refunds")
+                        .header("Authorization", "Bearer " + customerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(2));
     }
 
     private void stubSupabaseJwt(String token, UUID customerId, String email, String fullName) {

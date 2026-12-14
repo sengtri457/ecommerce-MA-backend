@@ -1,3 +1,4 @@
+DROP TABLE IF EXISTS refund_requests;
 DROP TABLE IF EXISTS payment_status_history;
 DROP TABLE IF EXISTS payment_transactions;
 DROP TABLE IF EXISTS inventory_reservations;
@@ -230,4 +231,26 @@ CREATE TABLE payment_status_history (
     source VARCHAR(40) NOT NULL,
     note TEXT,
     changed_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE refund_requests (
+    id UUID PRIMARY KEY,
+    order_id UUID NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+    payment_transaction_id UUID REFERENCES payment_transactions(id) ON DELETE SET NULL,
+    customer_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    status VARCHAR(20) NOT NULL DEFAULT 'REQUESTED',
+    amount DECIMAL(10, 2) NOT NULL,
+    currency VARCHAR(3) NOT NULL DEFAULT 'USD',
+    reason TEXT NOT NULL,
+    customer_refund_account VARCHAR(120),
+    idempotency_key VARCHAR(100),
+    reviewed_by UUID REFERENCES users(id) ON DELETE SET NULL,
+    reviewed_at TIMESTAMP WITH TIME ZONE,
+    review_note TEXT,
+    payout_reference VARCHAR(128),
+    restock_inventory BOOLEAN NOT NULL DEFAULT FALSE,
+    restocked_at TIMESTAMP WITH TIME ZONE,
+    completed_at TIMESTAMP WITH TIME ZONE,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
 );

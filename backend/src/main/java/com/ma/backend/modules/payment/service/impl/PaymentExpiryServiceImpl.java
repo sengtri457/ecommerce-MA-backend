@@ -67,7 +67,7 @@ public class PaymentExpiryServiceImpl implements PaymentExpiryService {
             }
         }
 
-        int orphanExpired = sweepOrphanReservationsSafely();
+        int orphanExpired = sweepOrphanReservationsSafely(cutoff);
 
         if (!candidateIds.isEmpty() || orphanExpired > 0 || failed > 0) {
             log.info(
@@ -140,11 +140,11 @@ public class PaymentExpiryServiceImpl implements PaymentExpiryService {
         return OrderOutcome.EXPIRED;
     }
 
-    private int sweepOrphanReservationsSafely() {
+    private int sweepOrphanReservationsSafely(Instant cutoff) {
         try {
             TransactionTemplate txTemplate = new TransactionTemplate(transactionManager);
             txTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-            Integer count = txTemplate.execute(status -> inventoryReservationService.expireOverdueReservations());
+            Integer count = txTemplate.execute(status -> inventoryReservationService.expireOverdueOrphanReservations(cutoff));
             return count != null ? count : 0;
         } catch (RuntimeException ex) {
             log.warn("Failed to sweep orphan overdue reservations: {}", ex.getMessage());

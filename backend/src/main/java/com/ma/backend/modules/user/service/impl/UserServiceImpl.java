@@ -3,6 +3,7 @@ package com.ma.backend.modules.user.service.impl;
 import com.ma.backend.common.exception.BadRequestException;
 import com.ma.backend.common.exception.ResourceNotFoundException;
 import com.ma.backend.common.exception.UnauthorizedException;
+import com.ma.backend.modules.user.dto.request.AdminUserFilterRequest;
 import com.ma.backend.modules.user.dto.request.AdminUserRoleUpdateRequest;
 import com.ma.backend.modules.user.dto.request.AdminUserStatusUpdateRequest;
 import com.ma.backend.modules.user.dto.request.UserProfileUpdateRequest;
@@ -13,12 +14,19 @@ import com.ma.backend.modules.user.mapper.UserMapper;
 import com.ma.backend.modules.user.repository.UserRepository;
 import com.ma.backend.modules.user.service.UserService;
 import com.ma.backend.security.service.CurrentUserService;
+import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
 @Slf4j
@@ -45,6 +53,31 @@ public class UserServiceImpl implements UserService {
         user.setPhoneNumber(normalizeNullable(request.getPhoneNumber()));
         user.setAvatarUrl(normalizeNullable(request.getAvatarUrl()));
         return userMapper.toResponse(userRepository.save(user));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<UserResponse> getAdminUsers(AdminUserFilterRequest filter, Pageable pageable) {
+        Specification<User> spec = (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            if (filter != null) {
+                if (StringUtils.hasText(filter.getSearchTerm())) {
+                    String keyword = "%" + filter.getSearchTerm().trim().toLowerCase(Locale.ROOT) + "%";
+                    predicates.add(cb.or(
+                            cb.like(cb.lower(root.get("email")), keyword),
+                            cb.like(cb.lower(root.get("fullName")), keyword)
+                    ));
+                }
+                if (filter.getRole() != null) {
+                    predicates.add(cb.equal(root.get("role"), filter.getRole()));
+                }
+                if (filter.getActive() != null) {
+                    predicates.add(cb.equal(root.get("isActive"), filter.getActive()));
+                }
+            }
+            return cb.and(predicates.toArray(new Predicate[0]));
+        };
+        return userRepository.findAll(spec, pageable).map(userMapper::toResponse);
     }
 
     @Override

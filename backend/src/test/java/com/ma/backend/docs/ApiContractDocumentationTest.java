@@ -6,10 +6,13 @@ import com.ma.backend.modules.catalog.controller.admin.AdminCatalogController;
 import com.ma.backend.modules.catalog.controller.admin.AdminProductController;
 import com.ma.backend.modules.catalog.controller.publicapi.PublicCatalogController;
 import com.ma.backend.modules.catalog.controller.publicapi.PublicTaxonomyController;
+import com.ma.backend.modules.order.controller.AdminDashboardController;
 import com.ma.backend.modules.order.controller.AdminOrderController;
 import com.ma.backend.modules.order.controller.CheckoutController;
 import com.ma.backend.modules.order.controller.CustomerOrderController;
 import com.ma.backend.modules.payment.controller.AdminPaymentController;
+import com.ma.backend.modules.payment.controller.AdminRefundController;
+import com.ma.backend.modules.payment.controller.CustomerRefundController;
 import com.ma.backend.modules.payment.controller.PaymentController;
 import com.ma.backend.modules.user.controller.AdminUserController;
 import com.ma.backend.modules.user.controller.UserProfileController;
@@ -46,8 +49,11 @@ class ApiContractDocumentationTest {
             CheckoutController.class,
             CustomerOrderController.class,
             AdminOrderController.class,
+            AdminDashboardController.class,
             PaymentController.class,
             AdminPaymentController.class,
+            CustomerRefundController.class,
+            AdminRefundController.class,
             AdminUserController.class,
             AdminCatalogController.class,
             AdminProductController.class

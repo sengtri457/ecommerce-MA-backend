@@ -1,8 +1,12 @@
 package com.ma.backend.modules.payment.service;
 
+import com.ma.backend.modules.payment.dto.request.AdminPaymentFilterRequest;
 import com.ma.backend.modules.payment.dto.request.InitiateKhqrPaymentRequest;
 import com.ma.backend.modules.payment.dto.response.AdminPaymentDetailResponse;
+import com.ma.backend.modules.payment.dto.response.AdminPaymentSummaryResponse;
 import com.ma.backend.modules.payment.dto.response.KhqrPaymentResponse;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 
 import java.util.UUID;
 
@@ -13,6 +17,8 @@ public interface BakongPaymentService {
     KhqrPaymentResponse getCustomerPaymentStatus(UUID orderId);
 
     KhqrPaymentResponse verifyCustomerPayment(UUID orderId);
+
+    Page<AdminPaymentSummaryResponse> getAdminPayments(AdminPaymentFilterRequest filter, Pageable pageable);
 
     AdminPaymentDetailResponse getAdminPaymentDetail(UUID orderId);
 
