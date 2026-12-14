@@ -94,5 +94,7 @@ class ProfileConfigurationTest {
         assertEquals("${BAKONG_API_TOKEN:}", props.getProperty("bakong.api.token"));
         assertEquals("${BAKONG_MERCHANT_ACCOUNT_ID:ma_atelier@bkrt}", props.getProperty("bakong.khqr.merchant-account-id"));
         assertEquals("${BAKONG_KHQR_EXPIRY_MINUTES:15}", props.getProperty("bakong.khqr.expiry-minutes"));
+        assertEquals("${PAYMENT_EXPIRY_MINUTES:15}", props.getProperty("app.payment.expiry.ttl-minutes"));
+        assertEquals("${PAYMENT_EXPIRY_WORKER_ENABLED:true}", props.getProperty("app.payment.expiry.enabled"));
     }
 }
