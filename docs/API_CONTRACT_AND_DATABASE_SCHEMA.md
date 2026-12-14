@@ -318,11 +318,10 @@ Example `POST /api/v1/address` request (`AddressRequest`):
 
 ## 3. Planned Endpoints (Not Yet Implemented)
 
-The modules below exist as database tables in `V1`–`V1_6` or backlog specifications and are **Planned** (not yet exposed by Spring controllers):
+The modules below exist as database tables in `V1`–`V1_7` or backlog specifications and are **Planned** (not yet exposed by Spring controllers):
 
 | Module | Planned Paths / Scope | Target Backlog Issue | Status |
 |---|---|---|---|
-| **Payment Expiry Worker** | Scheduled background expiration & stock release (`PaymentExpiryWorker`) | `ECOM-010` (#21) | Planned |
 | **Courier & Delivery Tracking** | `/api/v1/courier/**`, `/api/v1/orders/{orderId}/tracking`, `/api/v1/admin/couriers/**` | `ECOM-011` (#22) – `ECOM-013` (#24) | Planned |
 | **Admin Analytics & Settings** | `/api/v1/admin/dashboard/**`, `/api/v1/admin/settings` | `ECOM-014` (#25) | Planned |
 | **API Keys & Webhooks** | `/api/v1/admin/api-keys/**`, `/api/v1/admin/webhooks/**` | `ECOM-015` (#26) | Planned |
