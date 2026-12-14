@@ -18,6 +18,11 @@ import com.ma.backend.modules.order.enums.OrderStatus;
 import com.ma.backend.modules.order.repository.OrderRepository;
 import com.ma.backend.modules.order.repository.OrderStatusHistoryRepository;
 import com.ma.backend.modules.order.service.OrderStatusTransitionPolicy;
+import com.ma.backend.modules.payment.entity.PaymentStatusHistory;
+import com.ma.backend.modules.payment.entity.PaymentTransaction;
+import com.ma.backend.modules.payment.enums.PaymentStatus;
+import com.ma.backend.modules.payment.repository.PaymentStatusHistoryRepository;
+import com.ma.backend.modules.payment.repository.PaymentTransactionRepository;
 import com.ma.backend.modules.user.entity.User;
 import com.ma.backend.modules.user.enums.Role;
 import com.ma.backend.modules.user.repository.UserRepository;
@@ -59,6 +64,12 @@ class OrderServiceImplTest {
     private OrderStatusHistoryRepository orderStatusHistoryRepository;
 
     @Mock
+    private PaymentTransactionRepository paymentTransactionRepository;
+
+    @Mock
+    private PaymentStatusHistoryRepository paymentStatusHistoryRepository;
+
+    @Mock
     private UserRepository userRepository;
 
     @Mock
@@ -74,6 +85,8 @@ class OrderServiceImplTest {
         orderService = new OrderServiceImpl(
                 orderRepository,
                 orderStatusHistoryRepository,
+                paymentTransactionRepository,
+                paymentStatusHistoryRepository,
                 userRepository,
                 inventoryReservationService,
                 new OrderStatusTransitionPolicy(),
@@ -124,6 +137,13 @@ class OrderServiceImplTest {
         when(userRepository.findById(customerId)).thenReturn(Optional.of(customer));
         when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(pendingOrder));
         when(inventoryReservationService.getReservationsByOrderId(orderId)).thenReturn(List.of(activeRes));
+        PaymentTransaction pendingTx = new PaymentTransaction();
+        pendingTx.setId(UUID.randomUUID());
+        pendingTx.setOrder(pendingOrder);
+        pendingTx.setStatus(PaymentStatus.PENDING);
+        pendingTx.setExpiresAt(Instant.now().plusSeconds(300));
+        when(paymentTransactionRepository.findByOrderIdForUpdate(orderId)).thenReturn(List.of(pendingTx));
+        when(paymentTransactionRepository.save(any(PaymentTransaction.class))).thenAnswer(inv -> inv.getArgument(0));
         when(orderRepository.save(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
         when(orderStatusHistoryRepository.findByOrderIdOrderByChangedAtDesc(orderId)).thenReturn(List.of());
 
@@ -132,7 +152,13 @@ class OrderServiceImplTest {
         OrderDetailResponse cancelled = orderService.cancelCustomerOrder(orderId, note);
 
         assertEquals(OrderStatus.CANCELLED, cancelled.getStatus());
+        assertEquals(PaymentStatus.FAILED, pendingTx.getStatus());
         verify(inventoryReservationService).releaseByOrderId(orderId, "Changed my mind");
+        ArgumentCaptor<PaymentStatusHistory> paymentHistoryCaptor = ArgumentCaptor.forClass(PaymentStatusHistory.class);
+        verify(paymentStatusHistoryRepository).save(paymentHistoryCaptor.capture());
+        assertEquals("PENDING", paymentHistoryCaptor.getValue().getFromStatus());
+        assertEquals("FAILED", paymentHistoryCaptor.getValue().getToStatus());
+        assertEquals("CUSTOMER_CANCEL", paymentHistoryCaptor.getValue().getSource());
         ArgumentCaptor<OrderStatusHistory> historyCaptor = ArgumentCaptor.forClass(OrderStatusHistory.class);
         verify(orderStatusHistoryRepository).save(historyCaptor.capture());
         assertEquals("PAYMENT_PENDING", historyCaptor.getValue().getFromStatus());
@@ -197,8 +223,16 @@ class OrderServiceImplTest {
         when(userRepository.findById(adminId)).thenReturn(Optional.of(admin));
         when(inventoryReservationService.getReservationsByOrderId(orderId)).thenReturn(List.of(consumedRes));
 
+        PaymentTransaction paidTx = new PaymentTransaction();
+        paidTx.setId(UUID.randomUUID());
+        paidTx.setOrder(pendingOrder);
+        paidTx.setStatus(PaymentStatus.PAID);
+        when(paymentTransactionRepository.findByOrderIdForUpdate(orderId)).thenReturn(List.of(paidTx));
+
         OrderDetailResponse cancelledPaid = orderService.cancelAdminOrder(orderId, null);
         assertEquals(OrderStatus.CANCELLED, cancelledPaid.getStatus());
+        assertEquals(PaymentStatus.PAID, paidTx.getStatus());
+        verify(paymentTransactionRepository, never()).save(any(PaymentTransaction.class));
         verify(inventoryReservationService, never()).releaseByOrderId(eq(orderId), any());
     }
 

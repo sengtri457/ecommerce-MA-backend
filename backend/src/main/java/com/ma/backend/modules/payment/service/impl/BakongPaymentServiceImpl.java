@@ -2,6 +2,7 @@ package com.ma.backend.modules.payment.service.impl;
 
 import com.ma.backend.common.exception.BadRequestException;
 import com.ma.backend.common.exception.ConflictException;
+import com.ma.backend.common.exception.PaymentVerificationMismatchException;
 import com.ma.backend.common.exception.ResourceNotFoundException;
 import com.ma.backend.common.exception.UnauthorizedException;
 import com.ma.backend.modules.order.dto.response.OrderDetailResponse;
@@ -181,7 +182,7 @@ public class BakongPaymentServiceImpl implements BakongPaymentService {
     }
 
     @Override
-    @Transactional
+    @Transactional(noRollbackFor = PaymentVerificationMismatchException.class)
     public KhqrPaymentResponse verifyCustomerPayment(UUID orderId) {
         if (orderId == null) {
             throw new BadRequestException("Order ID is required.");
@@ -205,7 +206,7 @@ public class BakongPaymentServiceImpl implements BakongPaymentService {
     }
 
     @Override
-    @Transactional
+    @Transactional(noRollbackFor = PaymentVerificationMismatchException.class)
     public AdminPaymentDetailResponse reconcileAdminPayment(UUID orderId) {
         if (orderId == null) {
             throw new BadRequestException("Order ID is required.");
@@ -274,7 +275,7 @@ public class BakongPaymentServiceImpl implements BakongPaymentService {
         if (mismatch != null) {
             log.warn("Bakong verification mismatch for orderId={} paymentId={}: {}", order.getId(), payment.getId(), mismatch);
             markFailed(payment, previousStatus, now, source, truncate(mismatch, 255), redactedJson);
-            throw new ConflictException("Bakong transaction verification failed: " + mismatch);
+            throw new PaymentVerificationMismatchException("Bakong transaction verification failed: " + mismatch);
         }
 
         String txHash = result.transactionHash().trim();

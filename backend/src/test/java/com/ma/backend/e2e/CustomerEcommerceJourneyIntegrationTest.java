@@ -1,0 +1,557 @@
+package com.ma.backend.e2e;
+
+import com.ma.backend.modules.payment.client.BakongApiClient;
+import com.ma.backend.modules.payment.client.BakongTransactionCheckResult;
+import jakarta.servlet.Filter;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+import javax.sql.DataSource;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.Map;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest(properties = {"app.security.mode=supabase-jwt"})
+@ActiveProfiles("test")
+class CustomerEcommerceJourneyIntegrationTest {
+
+    @Autowired
+    private WebApplicationContext webApplicationContext;
+
+    @Autowired
+    @Qualifier("springSecurityFilterChain")
+    private Filter springSecurityFilterChain;
+
+    @Autowired
+    private DataSource dataSource;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private ObjectMapper objectMapper;
+
+    @MockitoBean
+    private JwtDecoder jwtDecoder;
+
+    @MockitoBean
+    private BakongApiClient bakongApiClient;
+
+    private MockMvc mockMvc;
+
+    private UUID departmentId;
+    private UUID categoryId;
+    private UUID subcategoryId;
+    private Integer productAId;
+    private UUID activeVariantAId;
+    private UUID inactiveVariantAId;
+
+    @BeforeEach
+    void setUp() {
+        mockMvc = MockMvcBuilders.webAppContextSetup(webApplicationContext)
+                .addFilters(springSecurityFilterChain)
+                .build();
+
+        ResourceDatabasePopulator populator = new ResourceDatabasePopulator(
+                new ClassPathResource("sql/ecommerce-e2e-schema.sql")
+        );
+        populator.execute(dataSource);
+
+        departmentId = UUID.randomUUID();
+        categoryId = UUID.randomUUID();
+        subcategoryId = UUID.randomUUID();
+        productAId = 101;
+        activeVariantAId = UUID.randomUUID();
+        inactiveVariantAId = UUID.randomUUID();
+        UUID productBVariantId = UUID.randomUUID();
+
+        jdbcTemplate.update(
+                "INSERT INTO departments (id, slug, name, display_order) VALUES (?, 'women', 'Women', 1)",
+                departmentId
+        );
+        jdbcTemplate.update(
+                "INSERT INTO categories (id, department_id, slug, name, display_order) VALUES (?, ?, 'outerwear', 'Outerwear', 1)",
+                categoryId, departmentId
+        );
+        jdbcTemplate.update(
+                "INSERT INTO subcategories (id, category_id, slug, name) VALUES (?, ?, 'coats', 'Coats')",
+                subcategoryId, categoryId
+        );
+
+        jdbcTemplate.update(
+                """
+                INSERT INTO products (id, uuid_id, subcategory_id, title, brand, description, base_price, original_price,
+                    discount_percent, is_new, is_featured, is_active)
+                VALUES (?, ?, ?, 'Classic Wool Coat', 'MA Atelier', 'Tailored everyday coat', 60.00, 60.00, 0, FALSE, FALSE, TRUE)
+                """,
+                productAId, UUID.randomUUID(), subcategoryId
+        );
+        jdbcTemplate.update(
+                "INSERT INTO product_images (id, product_id, image_url, display_order) VALUES (?, ?, 'https://cdn.ma.test/coat.jpg', 1)",
+                UUID.randomUUID(), productAId
+        );
+        jdbcTemplate.update(
+                """
+                INSERT INTO product_variants (id, product_id, sku, color_name, color_hex, size, stock_quantity, is_active)
+                VALUES (?, ?, 'MA-COAT-M', 'Charcoal', '#333333', 'M', 5, TRUE)
+                """,
+                activeVariantAId, productAId
+        );
+        jdbcTemplate.update(
+                """
+                INSERT INTO product_variants (id, product_id, sku, color_name, color_hex, size, stock_quantity, is_active)
+                VALUES (?, ?, 'MA-COAT-XL', 'Charcoal', '#333333', 'XL', 10, FALSE)
+                """,
+                inactiveVariantAId, productAId
+        );
+
+        jdbcTemplate.update(
+                """
+                INSERT INTO products (id, uuid_id, subcategory_id, title, brand, description, base_price, original_price,
+                    discount_percent, is_new, is_featured, is_active)
+                VALUES (102, ?, ?, 'Signature Silk Blazer', 'MA Atelier', 'Featured silk blazer', 120.00, 120.00, 0, TRUE, TRUE, TRUE)
+                """,
+                UUID.randomUUID(), subcategoryId
+        );
+        jdbcTemplate.update(
+                """
+                INSERT INTO product_variants (id, product_id, sku, color_name, color_hex, size, stock_quantity, is_active)
+                VALUES (?, 102, 'MA-BLAZER-L', 'Ivory', '#FFFFF0', 'L', 3, TRUE)
+                """,
+                productBVariantId
+        );
+    }
+
+    @AfterEach
+    void tearDown() {
+        jdbcTemplate.execute("DROP TABLE IF EXISTS payment_status_history");
+        jdbcTemplate.execute("DROP TABLE IF EXISTS payment_transactions");
+        jdbcTemplate.execute("DROP TABLE IF EXISTS inventory_reservations");
+        jdbcTemplate.execute("DROP TABLE IF EXISTS order_status_history");
+        jdbcTemplate.execute("DROP TABLE IF EXISTS order_items");
+        jdbcTemplate.execute("DROP TABLE IF EXISTS orders");
+        jdbcTemplate.execute("DROP TABLE IF EXISTS user_cart_items");
+        jdbcTemplate.execute("DROP TABLE IF EXISTS user_addresses");
+        jdbcTemplate.execute("DROP TABLE IF EXISTS product_images");
+        jdbcTemplate.execute("DROP TABLE IF EXISTS product_variants");
+        jdbcTemplate.execute("DROP TABLE IF EXISTS products");
+        jdbcTemplate.execute("DROP TABLE IF EXISTS subcategories");
+        jdbcTemplate.execute("DROP TABLE IF EXISTS categories");
+        jdbcTemplate.execute("DROP TABLE IF EXISTS departments");
+        jdbcTemplate.execute("DROP TABLE IF EXISTS users");
+    }
+
+    @Test
+    void fullCustomerJourneyFromJwtLoginThroughCatalogCartCheckoutAndBakongPayment() throws Exception {
+        // 1. CORS preflight for checkout (Idempotency-Key) and default-address (PATCH)
+        mockMvc.perform(options("/api/v1/checkout/place-order")
+                        .header("Origin", "http://localhost:5173")
+                        .header("Access-Control-Request-Method", "POST")
+                        .header("Access-Control-Request-Headers", "Authorization, Content-Type, Idempotency-Key"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Access-Control-Allow-Origin", "http://localhost:5173"));
+
+        mockMvc.perform(options("/api/v1/address/" + UUID.randomUUID() + "/default")
+                        .header("Origin", "http://localhost:5173")
+                        .header("Access-Control-Request-Method", "PATCH"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Access-Control-Allow-Origin", "http://localhost:5173"));
+
+        mockMvc.perform(options("/api/v1/checkout/place-order")
+                        .header("Origin", "https://evil.example.com")
+                        .header("Access-Control-Request-Method", "POST"))
+                .andExpect(status().isForbidden());
+
+        // 2. Unauthenticated protected route fails with 401
+        mockMvc.perform(get("/api/v1/users/me"))
+                .andExpect(status().isUnauthorized());
+
+        // 3. Browse public taxonomy and full catalog (no isNew default hiding non-new items)
+        mockMvc.perform(get("/api/v1/catalog/departments"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload[0].id").value(departmentId.toString()));
+
+        mockMvc.perform(get("/api/v1/catalog/departments/{deptId}/categories", departmentId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload[0].id").value(categoryId.toString()));
+
+        mockMvc.perform(get("/api/v1/catalog/categories/{catId}/subcategories", categoryId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload[0].id").value(subcategoryId.toString()));
+
+        mockMvc.perform(get("/api/v1/catalog/products"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(2));
+
+        mockMvc.perform(get("/api/v1/catalog/products").param("sizes", "XL"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(0));
+
+        mockMvc.perform(get("/api/v1/catalog/products/homepage").param("size", "2"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.exclusiveProducts.length()").value(2));
+
+        // 4. Select product detail and extract active variant ID (inactive XL variant excluded)
+        MvcResult detailResult = mockMvc.perform(get("/api/v1/catalog/products/{id}", productAId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.variants.length()").value(1))
+                .andExpect(jsonPath("$.payload.variants[0].id").value(activeVariantAId.toString()))
+                .andReturn();
+        String selectedVariantId = readPayload(detailResult).path("variants").get(0).path("id").asString();
+
+        // 5. Customer login via Supabase Bearer JWT auto-provisions public.users row
+        UUID customerId = UUID.randomUUID();
+        String jwtToken = "supabase-e2e-token-1";
+        stubSupabaseJwt(jwtToken, customerId, "dara.sok@example.com", "Sok Dara");
+
+        mockMvc.perform(get("/api/v1/users/me")
+                        .header("Authorization", "Bearer " + jwtToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.id").value(customerId.toString()))
+                .andExpect(jsonPath("$.payload.role").value("ROLE_CUSTOMER"))
+                .andExpect(jsonPath("$.payload.fullName").value("Sok Dara"));
+
+        // 6. Create shipping address
+        MvcResult addressResult = mockMvc.perform(post("/api/v1/address")
+                        .header("Authorization", "Bearer " + jwtToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "label": "Home",
+                                  "recipientName": "Sok Dara",
+                                  "phone": "+85512345678",
+                                  "street": "No. 12, Street 271",
+                                  "city": "Phnom Penh",
+                                  "country": "Cambodia"
+                                }
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.payload.default").value(true))
+                .andReturn();
+        String shippingAddressId = readPayload(addressResult).path("id").asString();
+
+        // 7. Add variant to cart and inspect cart
+        mockMvc.perform(post("/api/v1/cart/items")
+                        .header("Authorization", "Bearer " + jwtToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "variantId": "%s",
+                                  "quantity": 2
+                                }
+                                """.formatted(selectedVariantId)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.payload.totalQuantity").value(2))
+                .andExpect(jsonPath("$.payload.estimatedSubtotal").value(120.00));
+
+        // 8. Checkout preview & idempotent place-order
+        mockMvc.perform(post("/api/v1/checkout/preview")
+                        .header("Authorization", "Bearer " + jwtToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "shippingAddressId": "%s"
+                                }
+                                """.formatted(shippingAddressId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.subtotal").value(120.00))
+                .andExpect(jsonPath("$.payload.shippingFee").value(0.00))
+                .andExpect(jsonPath("$.payload.totalAmount").value(120.00));
+
+        String placeOrderBody = """
+                {
+                  "shippingAddressId": "%s",
+                  "notes": "Call upon arrival"
+                }
+                """.formatted(shippingAddressId);
+        MvcResult orderResult = mockMvc.perform(post("/api/v1/checkout/place-order")
+                        .header("Authorization", "Bearer " + jwtToken)
+                        .header("Idempotency-Key", "idem-e2e-001")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(placeOrderBody))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.payload.status").value("PAYMENT_PENDING"))
+                .andReturn();
+        JsonNode orderPayload = readPayload(orderResult);
+        String orderId = orderPayload.path("orderId").asString();
+        String orderNumber = orderPayload.path("orderNumber").asString();
+
+        // Idempotent retry returns same orderId without double-reserving stock
+        mockMvc.perform(post("/api/v1/checkout/place-order")
+                        .header("Authorization", "Bearer " + jwtToken)
+                        .header("Idempotency-Key", "idem-e2e-001")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(placeOrderBody))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.payload.orderId").value(orderId));
+
+        mockMvc.perform(get("/api/v1/cart")
+                        .header("Authorization", "Bearer " + jwtToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.totalQuantity").value(0));
+        assertEquals(3, currentVariantStock(activeVariantAId));
+
+        // 9. Initiate Bakong KHQR payment, check status, verify payment, and track paid order
+        MvcResult khqrResult = mockMvc.perform(post("/api/v1/payments/khqr/initiate")
+                        .header("Authorization", "Bearer " + jwtToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "orderId": "%s"
+                                }
+                                """.formatted(orderId)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.payload.paymentStatus").value("PENDING"))
+                .andReturn();
+        JsonNode khqrPayload = readPayload(khqrResult);
+        String md5 = khqrPayload.path("md5").asString();
+        assertFalse(khqrPayload.path("qrPayload").asString().isBlank());
+        assertEquals(32, md5.length());
+
+        mockMvc.perform(get("/api/v1/payments/khqr/status/{orderId}", orderId)
+                        .header("Authorization", "Bearer " + jwtToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.paymentStatus").value("PENDING"))
+                .andExpect(jsonPath("$.payload.orderStatus").value("PAYMENT_PENDING"));
+
+        when(bakongApiClient.checkTransactionByMd5(md5)).thenReturn(new BakongTransactionCheckResult(
+                BakongTransactionCheckResult.Outcome.PAID,
+                0,
+                "Success",
+                "bk-e2e-tx-001",
+                "dara@aclb",
+                "ma_atelier@bkrt",
+                "USD",
+                new BigDecimal("120.00"),
+                orderNumber,
+                1718000000000L,
+                1718000001000L
+        ));
+
+        mockMvc.perform(post("/api/v1/payments/khqr/verify/{orderId}", orderId)
+                        .header("Authorization", "Bearer " + jwtToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.paymentStatus").value("PAID"))
+                .andExpect(jsonPath("$.payload.orderStatus").value("PAID"))
+                .andExpect(jsonPath("$.payload.providerTransactionId").value("bk-e2e-tx-001"));
+
+        mockMvc.perform(get("/api/v1/orders/{orderId}", orderId)
+                        .header("Authorization", "Bearer " + jwtToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.status").value("PAID"))
+                .andExpect(jsonPath("$.payload.paymentTransactionId").value("bk-e2e-tx-001"))
+                .andExpect(jsonPath("$.payload.statusHistory.length()").value(2));
+
+        assertEquals(3, currentVariantStock(activeVariantAId));
+        assertEquals(
+                "CONSUMED",
+                jdbcTemplate.queryForObject(
+                        "SELECT status FROM inventory_reservations WHERE order_id = ?",
+                        String.class,
+                        UUID.fromString(orderId)
+                )
+        );
+    }
+
+    @Test
+    void cancellingPendingOrderAfterKhqrInitiateSynchronizesPaymentAndRestoresStock() throws Exception {
+        UUID customerId = UUID.randomUUID();
+        String jwtToken = "supabase-e2e-token-cancel";
+        stubSupabaseJwt(jwtToken, customerId, "cancel.buyer@example.com", "Cancel Buyer");
+
+        String shippingAddressId = createDefaultAddress(jwtToken);
+        addToCart(jwtToken, activeVariantAId, 2);
+        String orderId = placeOrder(jwtToken, shippingAddressId, "idem-cancel-001").path("orderId").asString();
+        assertEquals(3, currentVariantStock(activeVariantAId));
+
+        mockMvc.perform(post("/api/v1/payments/khqr/initiate")
+                        .header("Authorization", "Bearer " + jwtToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"orderId\": \"" + orderId + "\"}"))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(post("/api/v1/orders/{orderId}/cancel", orderId)
+                        .header("Authorization", "Bearer " + jwtToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"note\": \"Changed size\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.status").value("CANCELLED"));
+
+        mockMvc.perform(get("/api/v1/payments/khqr/status/{orderId}", orderId)
+                        .header("Authorization", "Bearer " + jwtToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.orderStatus").value("CANCELLED"))
+                .andExpect(jsonPath("$.payload.paymentStatus").value("FAILED"));
+
+        UUID orderUuid = UUID.fromString(orderId);
+        assertEquals(5, currentVariantStock(activeVariantAId));
+        assertEquals("RELEASED", jdbcTemplate.queryForObject(
+                "SELECT status FROM inventory_reservations WHERE order_id = ?", String.class, orderUuid));
+        assertEquals("FAILED", jdbcTemplate.queryForObject(
+                "SELECT status FROM payment_transactions WHERE order_id = ?", String.class, orderUuid));
+        assertEquals(1, jdbcTemplate.queryForObject(
+                """
+                SELECT COUNT(*) FROM payment_status_history psh
+                JOIN payment_transactions pt ON pt.id = psh.payment_id
+                WHERE pt.order_id = ? AND psh.from_status = 'PENDING' AND psh.to_status = 'FAILED'
+                  AND psh.source = 'CUSTOMER_CANCEL'
+                """,
+                Integer.class,
+                orderUuid
+        ));
+    }
+
+    @Test
+    void bakongVerificationMismatchPersistsFailedPaymentAuditDespiteConflictResponse() throws Exception {
+        UUID customerId = UUID.randomUUID();
+        String jwtToken = "supabase-e2e-token-mismatch";
+        stubSupabaseJwt(jwtToken, customerId, "mismatch.buyer@example.com", "Mismatch Buyer");
+
+        String shippingAddressId = createDefaultAddress(jwtToken);
+        addToCart(jwtToken, activeVariantAId, 1);
+        JsonNode orderPayload = placeOrder(jwtToken, shippingAddressId, "idem-mismatch-001");
+        String orderId = orderPayload.path("orderId").asString();
+        String orderNumber = orderPayload.path("orderNumber").asString();
+
+        MvcResult khqrResult = mockMvc.perform(post("/api/v1/payments/khqr/initiate")
+                        .header("Authorization", "Bearer " + jwtToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"orderId\": \"" + orderId + "\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String md5 = readPayload(khqrResult).path("md5").asString();
+
+        when(bakongApiClient.checkTransactionByMd5(md5)).thenReturn(new BakongTransactionCheckResult(
+                BakongTransactionCheckResult.Outcome.PAID,
+                0,
+                "Success",
+                "bk-tampered-tx",
+                "attacker@aclb",
+                "ma_atelier@bkrt",
+                "USD",
+                new BigDecimal("1.00"),
+                orderNumber,
+                1718000000000L,
+                1718000001000L
+        ));
+
+        mockMvc.perform(post("/api/v1/payments/khqr/verify/{orderId}", orderId)
+                        .header("Authorization", "Bearer " + jwtToken))
+                .andExpect(status().isConflict());
+
+        UUID orderUuid = UUID.fromString(orderId);
+        assertEquals("PAYMENT_PENDING", jdbcTemplate.queryForObject(
+                "SELECT status FROM orders WHERE id = ?", String.class, orderUuid));
+        Map<String, Object> paymentRow = jdbcTemplate.queryForMap(
+                "SELECT status, failure_reason, redacted_provider_metadata FROM payment_transactions WHERE order_id = ?",
+                orderUuid
+        );
+        assertEquals("FAILED", paymentRow.get("status"));
+        assertTrue(String.valueOf(paymentRow.get("failure_reason")).contains("Payment amount mismatch"));
+        assertNotNull(paymentRow.get("redacted_provider_metadata"));
+        assertEquals(1, jdbcTemplate.queryForObject(
+                """
+                SELECT COUNT(*) FROM payment_status_history psh
+                JOIN payment_transactions pt ON pt.id = psh.payment_id
+                WHERE pt.order_id = ? AND psh.to_status = 'FAILED'
+                """,
+                Integer.class,
+                orderUuid
+        ));
+    }
+
+    private void stubSupabaseJwt(String token, UUID customerId, String email, String fullName) {
+        Jwt jwt = Jwt.withTokenValue(token)
+                .header("alg", "ES256")
+                .subject(customerId.toString())
+                .claim("email", email)
+                .claim("user_metadata", Map.of("full_name", fullName, "phone_number", "+85512345678"))
+                .issuedAt(Instant.now().minusSeconds(60))
+                .expiresAt(Instant.now().plusSeconds(3600))
+                .build();
+        when(jwtDecoder.decode(token)).thenReturn(jwt);
+    }
+
+    private String createDefaultAddress(String jwtToken) throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/v1/address")
+                        .header("Authorization", "Bearer " + jwtToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "label": "Home",
+                                  "recipientName": "Sok Dara",
+                                  "phone": "+85512345678",
+                                  "street": "Street 271",
+                                  "city": "Phnom Penh",
+                                  "country": "Cambodia"
+                                }
+                                """))
+                .andExpect(status().isCreated())
+                .andReturn();
+        return readPayload(result).path("id").asString();
+    }
+
+    private void addToCart(String jwtToken, UUID variantId, int quantity) throws Exception {
+        mockMvc.perform(post("/api/v1/cart/items")
+                        .header("Authorization", "Bearer " + jwtToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"variantId\": \"" + variantId + "\", \"quantity\": " + quantity + "}"))
+                .andExpect(status().isCreated());
+    }
+
+    private JsonNode placeOrder(String jwtToken, String shippingAddressId, String idempotencyKey) throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/v1/checkout/place-order")
+                        .header("Authorization", "Bearer " + jwtToken)
+                        .header("Idempotency-Key", idempotencyKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"shippingAddressId\": \"" + shippingAddressId + "\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        return readPayload(result);
+    }
+
+    private JsonNode readPayload(MvcResult result) throws Exception {
+        JsonNode root = objectMapper.readTree(result.getResponse().getContentAsString());
+        return root.path("payload");
+    }
+
+    private int currentVariantStock(UUID variantId) {
+        Integer stock = jdbcTemplate.queryForObject(
+                "SELECT stock_quantity FROM product_variants WHERE id = ?",
+                Integer.class,
+                variantId
+        );
+        return stock != null ? stock : 0;
+    }
+}

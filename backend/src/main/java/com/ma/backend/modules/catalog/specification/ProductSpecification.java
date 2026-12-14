@@ -1,11 +1,13 @@
 package com.ma.backend.modules.catalog.specification;
 
 import com.ma.backend.modules.catalog.entity.Product;
+import jakarta.persistence.criteria.Predicate;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -92,14 +94,25 @@ public class ProductSpecification {
     }
 
     public static Specification<Product> hasSizes(List<String> sizes) {
+        return hasSizes(sizes, false);
+    }
+
+    public static Specification<Product> hasSizes(List<String> sizes, boolean activeVariantsOnly) {
         return (root, query, cb) -> {
-          if (sizes == null || sizes.isEmpty()) {
-              return null;
-          }
+            if (sizes == null || sizes.isEmpty()) {
+                return null;
+            }
 
-          query.distinct(true);
+            query.distinct(true);
 
-          return root.join("variants").get("size").in(sizes);
+            var variants = root.join("variants");
+            List<Predicate> predicates = new ArrayList<>();
+            predicates.add(variants.get("size").in(sizes));
+            predicates.add(cb.isNull(variants.get("deletedAt")));
+            if (activeVariantsOnly) {
+                predicates.add(cb.isTrue(variants.get("isActive")));
+            }
+            return cb.and(predicates.toArray(new Predicate[0]));
         };
     }
 
