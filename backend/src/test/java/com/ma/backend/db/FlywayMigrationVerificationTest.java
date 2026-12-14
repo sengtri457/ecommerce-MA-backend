@@ -84,6 +84,7 @@ class FlywayMigrationVerificationTest {
         assertTrue(migrations.containsKey("V1_4__inventory_reservations.sql"));
         assertTrue(migrations.containsKey("V1_5__order_idempotency_key.sql"));
         assertTrue(migrations.containsKey("V1_6__payment_transactions.sql"));
+        assertTrue(migrations.containsKey("V1_7__retire_legacy_khqr_expiry_function.sql"));
 
         List<MigrationVersion> versions = new ArrayList<>();
         Set<MigrationVersion> seen = new HashSet<>();
@@ -199,6 +200,13 @@ class FlywayMigrationVerificationTest {
         for (String token : expectedTokens) {
             assertTrue(v16.contains(token), "V1_6 missing expected token: " + token);
         }
+    }
+
+    @Test
+    void v17MigrationRetiresLegacyKhqrExpiryFunction() throws IOException {
+        String v17 = loadMigrations().get("V1_7__retire_legacy_khqr_expiry_function.sql");
+        assertNotNull(v17);
+        assertTrue(v17.contains("DROP FUNCTION IF EXISTS fn_release_expired_khqr_orders()"));
     }
 
     @Test

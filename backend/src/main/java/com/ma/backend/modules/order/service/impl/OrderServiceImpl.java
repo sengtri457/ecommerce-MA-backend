@@ -192,10 +192,13 @@ public class OrderServiceImpl implements OrderService {
                 .orElseThrow(() -> new ResourceNotFoundException("Order not found."));
 
         OrderStatus previous = order.getStatus();
+        if (previous != OrderStatus.PAYMENT_PENDING) {
+            throw new ConflictException("Only PAYMENT_PENDING orders can expire.");
+        }
         transitionPolicy.assertCanTransition(previous, OrderStatus.CANCELLED);
 
         String reason = StringUtils.hasText(note) ? note.trim() : "Payment expired; order cancelled";
-        releaseActiveReservationsIfPresent(order.getId(), reason);
+        expireActiveReservationsIfPresent(order.getId(), reason);
 
         order.setStatus(OrderStatus.CANCELLED);
         Order saved = orderRepository.save(order);
@@ -226,13 +229,22 @@ public class OrderServiceImpl implements OrderService {
     }
 
     private void releaseActiveReservationsIfPresent(UUID orderId, String reason) {
-        List<InventoryReservationSummary> reservations = inventoryReservationService.getReservationsByOrderId(orderId);
-        boolean hasActive = reservations != null
-                && reservations.stream().anyMatch(r -> r.status() == ReservationStatus.ACTIVE);
-        // Only release active holds; consumed reservations on paid orders remain committed.
-        if (hasActive) {
+        if (hasActiveReservations(orderId)) {
             inventoryReservationService.releaseByOrderId(orderId, reason);
         }
+    }
+
+    private void expireActiveReservationsIfPresent(UUID orderId, String reason) {
+        // Only expire active holds; consumed reservations on paid orders remain committed.
+        if (hasActiveReservations(orderId)) {
+            inventoryReservationService.expireByOrderId(orderId, reason);
+        }
+    }
+
+    private boolean hasActiveReservations(UUID orderId) {
+        List<InventoryReservationSummary> reservations = inventoryReservationService.getReservationsByOrderId(orderId);
+        return reservations != null
+                && reservations.stream().anyMatch(r -> r.status() == ReservationStatus.ACTIVE);
     }
 
     private void recordHistory(

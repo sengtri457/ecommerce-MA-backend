@@ -29,6 +29,8 @@ public interface InventoryReservationService {
 
     List<InventoryReservationSummary> releaseByOrderId(UUID orderId, String reason);
 
+    List<InventoryReservationSummary> expireByOrderId(UUID orderId, String reason);
+
     int expireOverdueReservations();
 
     List<InventoryReservationSummary> getReservationsByKey(String reservationKey);

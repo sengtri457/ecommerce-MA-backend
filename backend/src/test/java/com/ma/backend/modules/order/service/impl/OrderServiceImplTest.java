@@ -202,6 +202,36 @@ class OrderServiceImplTest {
         verify(inventoryReservationService, never()).releaseByOrderId(eq(orderId), any());
     }
 
+    @Test
+    void expireUnpaidOrderRejectsPaidOrderAndExpiresPendingOrderReservations() {
+        UUID customerId = UUID.randomUUID();
+        User customer = user(customerId, Role.ROLE_CUSTOMER);
+
+        UUID paidOrderId = UUID.randomUUID();
+        Order paidOrder = sampleOrder(paidOrderId, customer, OrderStatus.PAID);
+        when(orderRepository.findByIdForUpdate(paidOrderId)).thenReturn(Optional.of(paidOrder));
+
+        assertThrows(ConflictException.class, () -> orderService.expireUnpaidOrder(paidOrderId, "Payment expired"));
+        verify(orderRepository, never()).save(paidOrder);
+        verify(inventoryReservationService, never()).expireByOrderId(eq(paidOrderId), any());
+
+        UUID pendingOrderId = UUID.randomUUID();
+        Order pendingOrder = sampleOrder(pendingOrderId, customer, OrderStatus.PAYMENT_PENDING);
+        InventoryReservationSummary activeRes = new InventoryReservationSummary(
+                UUID.randomUUID(), "res-key-2", pendingOrderId, UUID.randomUUID(), 2,
+                ReservationStatus.ACTIVE, Instant.now().minusSeconds(60), null, null, null
+        );
+        when(orderRepository.findByIdForUpdate(pendingOrderId)).thenReturn(Optional.of(pendingOrder));
+        when(inventoryReservationService.getReservationsByOrderId(pendingOrderId)).thenReturn(List.of(activeRes));
+        when(orderRepository.save(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(orderStatusHistoryRepository.findByOrderIdOrderByChangedAtDesc(pendingOrderId)).thenReturn(List.of());
+
+        OrderDetailResponse expired = orderService.expireUnpaidOrder(pendingOrderId, "Payment expired");
+        assertEquals(OrderStatus.CANCELLED, expired.getStatus());
+        verify(inventoryReservationService).expireByOrderId(pendingOrderId, "Payment expired");
+        verify(orderStatusHistoryRepository).save(any(OrderStatusHistory.class));
+    }
+
     private User user(UUID id, Role role) {
         User u = new User();
         u.setId(id);
