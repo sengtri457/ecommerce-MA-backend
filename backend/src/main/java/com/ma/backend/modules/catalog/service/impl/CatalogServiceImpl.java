@@ -230,6 +230,7 @@ public class CatalogServiceImpl implements CatalogService {
     }
 
     @Override
+    @Transactional
     public void reorderCategories(UUID departmentId, ReorderRequest request) {
         departmentRepository.findById(departmentId)
                 .orElseThrow(() ->

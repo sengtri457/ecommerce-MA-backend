@@ -195,6 +195,18 @@ public class InventoryReservationServiceImpl implements InventoryReservationServ
     public int expireOverdueReservations() {
         Instant now = Instant.now();
         List<InventoryReservation> overdue = reservationRepository.findExpiredActiveForUpdate(now);
+        return expireReservationsBatch(overdue, now);
+    }
+
+    @Override
+    @Transactional
+    public int expireOverdueOrphanReservations(Instant cutoff) {
+        Instant effectiveCutoff = cutoff != null ? cutoff : Instant.now();
+        List<InventoryReservation> overdue = reservationRepository.findExpiredOrphanActiveForUpdate(effectiveCutoff);
+        return expireReservationsBatch(overdue, Instant.now());
+    }
+
+    private int expireReservationsBatch(List<InventoryReservation> overdue, Instant now) {
         if (overdue.isEmpty()) {
             return 0;
         }

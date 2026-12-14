@@ -1,5 +1,6 @@
 package com.ma.backend.e2e;
 
+import com.ma.backend.config.RequestIdFilter;
 import com.ma.backend.modules.payment.client.BakongApiClient;
 import com.ma.backend.modules.payment.client.BakongTransactionCheckResult;
 import jakarta.servlet.Filter;
@@ -50,6 +51,9 @@ class CustomerEcommerceJourneyIntegrationTest {
     private WebApplicationContext webApplicationContext;
 
     @Autowired
+    private RequestIdFilter requestIdFilter;
+
+    @Autowired
     @Qualifier("springSecurityFilterChain")
     private Filter springSecurityFilterChain;
 
@@ -80,7 +84,7 @@ class CustomerEcommerceJourneyIntegrationTest {
     @BeforeEach
     void setUp() {
         mockMvc = MockMvcBuilders.webAppContextSetup(webApplicationContext)
-                .addFilters(springSecurityFilterChain)
+                .addFilters(requestIdFilter, springSecurityFilterChain)
                 .build();
 
         ResourceDatabasePopulator populator = new ResourceDatabasePopulator(
@@ -194,9 +198,12 @@ class CustomerEcommerceJourneyIntegrationTest {
                         .header("Access-Control-Request-Method", "POST"))
                 .andExpect(status().isForbidden());
 
-        // 2. Unauthenticated protected route fails with 401
+        // 2. Unauthenticated protected route fails with 401 and emits correlation & security headers
         mockMvc.perform(get("/api/v1/users/me"))
-                .andExpect(status().isUnauthorized());
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().exists(RequestIdFilter.REQUEST_ID_HEADER))
+                .andExpect(header().string("X-Content-Type-Options", "nosniff"))
+                .andExpect(header().string("X-Frame-Options", "DENY"));
 
         // 3. Browse public taxonomy and full catalog (no isNew default hiding non-new items)
         mockMvc.perform(get("/api/v1/catalog/departments"))

@@ -98,7 +98,7 @@ class PaymentExpiryServiceImplTest {
                 .thenReturn(List.of(orderId));
         when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
         when(paymentTransactionRepository.findByOrderIdForUpdate(orderId)).thenReturn(List.of(pendingTx));
-        when(inventoryReservationService.expireOverdueReservations()).thenReturn(2);
+        when(inventoryReservationService.expireOverdueOrphanReservations(now)).thenReturn(2);
 
         PaymentExpiryRunSummary summary = service.processExpiredOrders(now);
 
@@ -116,6 +116,23 @@ class PaymentExpiryServiceImplTest {
         assertEquals("EXPIRY_WORKER", historyCaptor.getValue().getSource());
 
         verify(orderService).expireUnpaidOrder(eq(orderId), any());
+    }
+
+    @Test
+    void graceWindowAppliesToBothExpiredOrdersAndOrphanSweep() {
+        Instant now = Instant.parse("2026-12-14T10:30:00Z");
+        Instant expectedCutoff = now.minusSeconds(30);
+        properties.setGraceSeconds(30);
+
+        when(orderRepository.findExpiredPendingOrderIds(eq(OrderStatus.PAYMENT_PENDING), eq(expectedCutoff), any(Pageable.class)))
+                .thenReturn(List.of());
+        when(inventoryReservationService.expireOverdueOrphanReservations(expectedCutoff)).thenReturn(1);
+
+        PaymentExpiryRunSummary summary = service.processExpiredOrders(now);
+
+        assertEquals(1, summary.orphanReservationsExpired());
+        verify(orderRepository).findExpiredPendingOrderIds(eq(OrderStatus.PAYMENT_PENDING), eq(expectedCutoff), any(Pageable.class));
+        verify(inventoryReservationService).expireOverdueOrphanReservations(expectedCutoff);
     }
 
     @Test

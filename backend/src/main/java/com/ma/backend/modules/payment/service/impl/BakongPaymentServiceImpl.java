@@ -27,6 +27,7 @@ import com.ma.backend.modules.payment.khqr.KhqrPayloadGenerator;
 import com.ma.backend.modules.payment.repository.PaymentStatusHistoryRepository;
 import com.ma.backend.modules.payment.repository.PaymentTransactionRepository;
 import com.ma.backend.modules.payment.service.BakongPaymentService;
+import com.ma.backend.modules.payment.service.PaymentVerificationRateLimiter;
 import com.ma.backend.modules.user.entity.User;
 import com.ma.backend.modules.user.repository.UserRepository;
 import com.ma.backend.security.service.CurrentUserService;
@@ -60,6 +61,7 @@ public class BakongPaymentServiceImpl implements BakongPaymentService {
     private final PaymentMetadataRedactor metadataRedactor;
     private final OrderService orderService;
     private final BakongProperties bakongProperties;
+    private final PaymentVerificationRateLimiter verificationRateLimiter;
 
     @Override
     @Transactional
@@ -188,6 +190,7 @@ public class BakongPaymentServiceImpl implements BakongPaymentService {
             throw new BadRequestException("Order ID is required.");
         }
         User customer = loadActiveCurrentUser();
+        verificationRateLimiter.checkAndRecord("customer:" + customer.getId() + ":" + orderId);
         VerificationOutcome outcome = verifyPaymentInternal(orderId, customer.getId(), "CUSTOMER_VERIFY", false);
         return toPaymentResponse(outcome.payment(), outcome.orderStatus());
     }

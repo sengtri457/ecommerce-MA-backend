@@ -13,4 +13,6 @@ public class SupabaseProperties {
     private String productBucket;
     private long maxImageSizeBytes = 5 * 1024 * 1024;
     private int maxProductImages = 8;
+    private int connectTimeoutMs = 5000;
+    private int readTimeoutMs = 15000;
 }

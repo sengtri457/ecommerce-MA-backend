@@ -33,4 +33,14 @@ public interface InventoryReservationRepository extends JpaRepository<InventoryR
             ORDER BY r.variant.id ASC
             """)
     List<InventoryReservation> findExpiredActiveForUpdate(@Param("now") Instant now);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            SELECT r FROM InventoryReservation r
+            WHERE r.status = com.ma.backend.modules.inventory.enums.ReservationStatus.ACTIVE
+              AND r.orderId IS NULL
+              AND r.expiresAt < :cutoff
+            ORDER BY r.variant.id ASC
+            """)
+    List<InventoryReservation> findExpiredOrphanActiveForUpdate(@Param("cutoff") Instant cutoff);
 }
