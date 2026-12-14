@@ -106,6 +106,25 @@ public class GlobalExceptionHandler {
                 .body(error);
     }
 
+    @ExceptionHandler(PaymentProviderException.class)
+    public ResponseEntity<ErrorResponse> handlePaymentProviderException(
+            PaymentProviderException ex,
+            HttpServletRequest request
+    ) {
+        log.warn("Payment provider error on {}: {}", request.getRequestURI(), ex.getMessage());
+
+        ErrorResponse error = ApiResponseUtil.error(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                "PAYMENT_PROVIDER_ERROR",
+                "Payment provider verification is temporarily unavailable.",
+                request.getRequestURI()
+        );
+
+        return ResponseEntity
+                .status(HttpStatus.SERVICE_UNAVAILABLE)
+                .body(error);
+    }
+
     @ExceptionHandler(AuthorizationDeniedException.class)
     public ResponseEntity<ErrorResponse> handleAuthorizationException(
             AuthorizationDeniedException ex,
