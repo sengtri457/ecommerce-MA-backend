@@ -82,4 +82,17 @@ class ProfileConfigurationTest {
 
         assertDoesNotThrow(validator::validateRequiredProperties);
     }
+
+    @Test
+    void bakongConfigurationIsExternalizedWithoutHardcodedSecrets() throws IOException {
+        ClassPathResource resource = new ClassPathResource("application.properties");
+        Properties props = new Properties();
+        try (var in = resource.getInputStream()) {
+            props.load(in);
+        }
+        assertEquals("${BAKONG_API_BASE_URL:https://api-bakong.nbc.gov.kh}", props.getProperty("bakong.api.base-url"));
+        assertEquals("${BAKONG_API_TOKEN:}", props.getProperty("bakong.api.token"));
+        assertEquals("${BAKONG_MERCHANT_ACCOUNT_ID:ma_atelier@bkrt}", props.getProperty("bakong.khqr.merchant-account-id"));
+        assertEquals("${BAKONG_KHQR_EXPIRY_MINUTES:15}", props.getProperty("bakong.khqr.expiry-minutes"));
+    }
 }

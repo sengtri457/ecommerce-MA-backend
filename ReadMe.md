@@ -38,6 +38,7 @@ Spring Boot 4 (Java 21) modular monolith backend with PostgreSQL/PostGIS, Flyway
 - [Database Migration & Constraint Verification](docs/DATABASE_MIGRATION_AND_CONSTRAINT_VERIFICATION.md)
 - [Inventory Reservation & Concurrency Architecture](docs/INVENTORY_RESERVATION_ARCHITECTURE.md)
 - [Order Lifecycle & State Machine](docs/ORDER_LIFECYCLE_STATE_MACHINE.md)
+- [Bakong KHQR Payment Architecture](docs/BAKONG_KHQR_PAYMENT_ARCHITECTURE.md)
 
 ## Running Tests (Isolated `test` Profile)
 
@@ -77,3 +78,7 @@ cd backend
 | `SUPABASE_DB_USER` | `supabase` | `postgres.your-project-ref` | Supabase PostgreSQL username |
 | `SUPABASE_DB_PASSWORD` | `supabase` | *(required secret)* | Supabase PostgreSQL password |
 | `SUPABASE_PRODUCT_BUCKET` | All | `catalog-media` | Supabase Storage bucket name |
+| `BAKONG_API_BASE_URL` | All | `https://api-bakong.nbc.gov.kh` | NBC Bakong Open API base URL |
+| `BAKONG_API_TOKEN` | `supabase` / Live | *(optional secret)* | Bearer token for `check_transaction_by_md5` |
+| `BAKONG_MERCHANT_ACCOUNT_ID` | All | `ma_atelier@bkrt` | Merchant Bakong account ID for KHQR |
+| `BAKONG_KHQR_EXPIRY_MINUTES` | All | `15` | Dynamic KHQR validity duration (minutes) |
