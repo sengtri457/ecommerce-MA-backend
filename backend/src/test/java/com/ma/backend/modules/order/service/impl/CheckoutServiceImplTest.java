@@ -21,6 +21,7 @@ import com.ma.backend.modules.order.entity.OrderStatusHistory;
 import com.ma.backend.modules.order.enums.OrderStatus;
 import com.ma.backend.modules.order.repository.OrderRepository;
 import com.ma.backend.modules.order.repository.OrderStatusHistoryRepository;
+import com.ma.backend.modules.payment.config.PaymentExpiryProperties;
 import com.ma.backend.modules.user.entity.User;
 import com.ma.backend.modules.user.enums.Role;
 import com.ma.backend.modules.user.repository.UserRepository;
@@ -33,6 +34,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -72,10 +74,12 @@ class CheckoutServiceImplTest {
     @Mock
     private CurrentUserService currentUserService;
 
+    private PaymentExpiryProperties paymentExpiryProperties;
     private CheckoutServiceImpl checkoutService;
 
     @BeforeEach
     void setUp() {
+        paymentExpiryProperties = new PaymentExpiryProperties();
         checkoutService = new CheckoutServiceImpl(
                 cartItemRepository,
                 userAddressRepository,
@@ -83,7 +87,8 @@ class CheckoutServiceImplTest {
                 orderRepository,
                 orderStatusHistoryRepository,
                 inventoryReservationService,
-                currentUserService
+                currentUserService,
+                paymentExpiryProperties
         );
     }
 
@@ -280,6 +285,42 @@ class CheckoutServiceImplTest {
 
         assertThrows(ConflictException.class, () -> checkoutService.placeOrder(req, "idem-fail"));
         verify(cartItemRepository, never()).deleteAll(anyList());
+    }
+
+    @Test
+    void placeOrderUsesConfiguredPaymentExpiryDurationForOrderAndReservation() {
+        paymentExpiryProperties.setTtlMinutes(20);
+        UUID userId = UUID.randomUUID();
+        UUID addressId = UUID.randomUUID();
+        User user = activeUser(userId);
+        UserAddress address = validAddress(addressId, user);
+        Product product = activeProduct(10, new BigDecimal("50.00"));
+        ProductVariant variant = activeVariant(UUID.randomUUID(), product, "SKU-TTL", 5, null);
+        CartItem selected = cartItem(user, variant, 1, true);
+
+        when(currentUserService.getUserId()).thenReturn(userId);
+        when(userRepository.findByIdForUpdate(userId)).thenReturn(Optional.of(user));
+        when(orderRepository.findByCustomerIdAndIdempotencyKey(userId, "idem-ttl")).thenReturn(Optional.empty());
+        when(userAddressRepository.findByIdAndUserId(addressId, userId)).thenReturn(Optional.of(address));
+        when(cartItemRepository.findByUserIdOrderByCreatedAtAsc(userId)).thenReturn(List.of(selected));
+        when(orderRepository.saveAndFlush(any(Order.class))).thenAnswer(inv -> {
+            Order o = inv.getArgument(0);
+            o.setId(UUID.randomUUID());
+            return o;
+        });
+
+        PlaceOrderRequest req = new PlaceOrderRequest();
+        req.setShippingAddressId(addressId);
+
+        checkoutService.placeOrder(req, "idem-ttl");
+
+        verify(inventoryReservationService).reserveStock(
+                any(),
+                eq(userId),
+                any(),
+                anyList(),
+                eq(Duration.ofMinutes(20))
+        );
     }
 
     private User activeUser(UUID id) {

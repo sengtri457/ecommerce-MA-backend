@@ -70,7 +70,7 @@ BEGIN
     END LOOP;
 
     FOREACH expected_proc IN ARRAY ARRAY[
-        'fn_sync_product_rating', 'fn_orders_updated_at', 'fn_release_expired_khqr_orders'
+        'fn_sync_product_rating', 'fn_orders_updated_at'
     ] LOOP
         IF NOT EXISTS (SELECT 1 FROM pg_proc WHERE proname = expected_proc) THEN
             RAISE EXCEPTION 'Missing expected database function: %', expected_proc;

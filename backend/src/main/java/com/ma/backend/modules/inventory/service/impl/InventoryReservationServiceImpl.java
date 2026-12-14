@@ -167,7 +167,7 @@ public class InventoryReservationServiceImpl implements InventoryReservationServ
         }
         List<InventoryReservation> reservations =
                 reservationRepository.findByReservationKeyForUpdate(reservationKey.trim());
-        return releaseInternal(reservations, reason);
+        return releaseInternal(reservations, reason, ReservationStatus.RELEASED);
     }
 
     @Override
@@ -177,7 +177,17 @@ public class InventoryReservationServiceImpl implements InventoryReservationServ
             throw new BadRequestException("Order ID is required.");
         }
         List<InventoryReservation> reservations = reservationRepository.findByOrderIdForUpdate(orderId);
-        return releaseInternal(reservations, reason);
+        return releaseInternal(reservations, reason, ReservationStatus.RELEASED);
+    }
+
+    @Override
+    @Transactional
+    public List<InventoryReservationSummary> expireByOrderId(UUID orderId, String reason) {
+        if (orderId == null) {
+            throw new BadRequestException("Order ID is required.");
+        }
+        List<InventoryReservation> reservations = reservationRepository.findByOrderIdForUpdate(orderId);
+        return releaseInternal(reservations, reason, ReservationStatus.EXPIRED);
     }
 
     @Override
@@ -260,7 +270,8 @@ public class InventoryReservationServiceImpl implements InventoryReservationServ
 
     private List<InventoryReservationSummary> releaseInternal(
             List<InventoryReservation> reservations,
-            String reason
+            String reason,
+            ReservationStatus targetStatus
     ) {
         if (reservations.isEmpty()) {
             throw new ResourceNotFoundException("Inventory reservation not found.");
@@ -288,7 +299,7 @@ public class InventoryReservationServiceImpl implements InventoryReservationServ
         Instant now = Instant.now();
         String sanitizedReason = sanitizeReason(reason);
         for (InventoryReservation reservation : active) {
-            reservation.setStatus(ReservationStatus.RELEASED);
+            reservation.setStatus(targetStatus);
             reservation.setReleasedAt(now);
             reservation.setReleaseReason(sanitizedReason);
         }

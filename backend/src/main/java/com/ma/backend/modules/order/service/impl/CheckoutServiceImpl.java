@@ -26,6 +26,7 @@ import com.ma.backend.modules.order.enums.OrderStatus;
 import com.ma.backend.modules.order.repository.OrderRepository;
 import com.ma.backend.modules.order.repository.OrderStatusHistoryRepository;
 import com.ma.backend.modules.order.service.CheckoutService;
+import com.ma.backend.modules.payment.config.PaymentExpiryProperties;
 import com.ma.backend.modules.user.entity.User;
 import com.ma.backend.modules.user.repository.UserRepository;
 import com.ma.backend.security.service.CurrentUserService;
@@ -36,6 +37,7 @@ import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -62,6 +64,7 @@ public class CheckoutServiceImpl implements CheckoutService {
     private final OrderStatusHistoryRepository orderStatusHistoryRepository;
     private final InventoryReservationService inventoryReservationService;
     private final CurrentUserService currentUserService;
+    private final PaymentExpiryProperties paymentExpiryProperties;
 
     @Override
     @Transactional(readOnly = true)
@@ -120,7 +123,8 @@ public class CheckoutServiceImpl implements CheckoutService {
         CalculatedCheckout calculated = calculateCheckout(selectedItems);
 
         Instant now = Instant.now();
-        Instant expiresAt = now.plus(InventoryReservationService.DEFAULT_RESERVATION_TTL);
+        Duration expiryTtl = paymentExpiryProperties.ttlDuration();
+        Instant expiresAt = now.plus(expiryTtl);
 
         Order order = new Order();
         order.setOrderNumber(generateOrderNumber());
@@ -182,7 +186,7 @@ public class CheckoutServiceImpl implements CheckoutService {
                 userId,
                 savedOrder.getId(),
                 reservationCommands,
-                InventoryReservationService.DEFAULT_RESERVATION_TTL
+                expiryTtl
         );
 
         cartItemRepository.deleteAll(selectedItems);
