@@ -28,8 +28,12 @@ Spring Boot 4 (Java 21) modular monolith backend with PostgreSQL/PostGIS, Flyway
    .\mvnw.cmd spring-boot:run
    ```
 4. Verify health and API docs:
-   - Health: `http://localhost:8080/actuator/health`
+   - Health: `http://localhost:8080/actuator/health` (`.../liveness`, `.../readiness`)
    - Scalar API Docs: `http://localhost:8080/scalar`
+5. Build container image (optional):
+   ```powershell
+   docker build -t ma-backend:dev ./backend
+   ```
 
 ## Further Documentation
 
@@ -40,6 +44,7 @@ Spring Boot 4 (Java 21) modular monolith backend with PostgreSQL/PostGIS, Flyway
 - [Order Lifecycle & State Machine](docs/ORDER_LIFECYCLE_STATE_MACHINE.md)
 - [Bakong KHQR Payment Architecture](docs/BAKONG_KHQR_PAYMENT_ARCHITECTURE.md)
 - [Payment Expiry & Inventory Release Worker](docs/PAYMENT_EXPIRY_WORKER.md)
+- [Deployment & Release Checklist](docs/DEPLOYMENT_AND_RELEASE_CHECKLIST.md)
 
 ## Running Tests (Isolated `test` Profile)
 

@@ -198,7 +198,14 @@ class CustomerEcommerceJourneyIntegrationTest {
                         .header("Access-Control-Request-Method", "POST"))
                 .andExpect(status().isForbidden());
 
-        // 2. Unauthenticated protected route fails with 401 and emits correlation & security headers
+        // 2. Unauthenticated protected route fails with 401 and emits correlation & security headers; probes remain public
+        mockMvc.perform(get("/actuator/health/liveness"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UP"));
+        mockMvc.perform(get("/actuator/health/readiness"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UP"));
+
         mockMvc.perform(get("/api/v1/users/me"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(header().exists(RequestIdFilter.REQUEST_ID_HEADER))
