@@ -1,6 +1,7 @@
 package com.ma.backend.config;
 
 import jakarta.annotation.PostConstruct;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 import org.springframework.core.env.Environment;
@@ -14,6 +15,7 @@ import java.util.regex.Pattern;
 /**
  * Fails startup early when required environment variables are missing in the supabase profile.
  */
+@Slf4j
 @Configuration
 @Profile("supabase")
 public class SupabaseProfileConfigValidator {
@@ -43,6 +45,14 @@ public class SupabaseProfileConfigValidator {
                     "Missing or unresolved configuration for 'supabase' profile: "
                             + String.join(", ", missing)
             );
+        }
+
+        String corsOrigins = environment.getProperty("app.cors.allowed-origins", "");
+        if (corsOrigins.contains("localhost") || corsOrigins.contains("127.0.0.1")) {
+            log.warn("Supabase profile started with localhost in app.cors.allowed-origins; override APP_CORS_ALLOWED_ORIGINS for non-local environments.");
+        }
+        if (!StringUtils.hasText(environment.getProperty("bakong.api.token"))) {
+            log.warn("BAKONG_API_TOKEN is blank; live Bakong KHQR payment verification will return 503 until configured.");
         }
     }
 

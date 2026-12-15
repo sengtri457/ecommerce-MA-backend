@@ -30,3 +30,51 @@ jobs:
         run: |
           chmod +x mvnw
           ./mvnw -B test
+
+  postgres-verify:
+    name: PostgreSQL 16 + PostGIS Flyway Verify
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_DB: ma_ecommerce_ci
+          POSTGRES_USER: ma_admin
+          POSTGRES_PASSWORD: ma_ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U ma_admin -d ma_ecommerce_ci"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Verify Flyway migrations & Hibernate schema on PostgreSQL
+        working-directory: backend
+        env:
+          DB_URL: jdbc:postgresql://localhost:5432/ma_ecommerce_ci
+          DB_USERNAME: ma_admin
+          DB_PASSWORD: ma_ci_password
+          PAYMENT_EXPIRY_WORKER_ENABLED: "false"
+        run: |
+          chmod +x mvnw
+          ./mvnw -B test -Dtest=PostgresFlywaySmokeTest -Dgroups=postgres -Dsurefire.excludedGroups=none -DfailIfNoTests=true
+
+      - name: Run PostgreSQL schema, constraint & RLS verification script
+        env:
+          PGPASSWORD: ma_ci_password
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y postgresql-client
+          fi
+          psql -h localhost -U ma_admin -d ma_ecommerce_ci -v ON_ERROR_STOP=1 -f backend/scripts/verify-schema.sql
