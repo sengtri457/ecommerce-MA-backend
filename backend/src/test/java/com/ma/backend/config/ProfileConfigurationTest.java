@@ -99,6 +99,7 @@ class ProfileConfigurationTest {
         assertEquals("${PAYMENT_EXPIRY_WORKER_ENABLED:true}", props.getProperty("app.payment.expiry.enabled"));
         assertEquals("true", props.getProperty("management.endpoint.health.probes.enabled"));
         assertTrue(props.getProperty("logging.pattern.console", "").contains("requestId"));
+        assertEquals("0", props.getProperty("spring.flyway.baseline-version"));
     }
 
     @Test

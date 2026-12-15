@@ -47,7 +47,7 @@ class PostgresFlywaySmokeTest {
     @Test
     void flywayMigrationsHibernateValidationAndHealthProbesSucceedOnPostgres() throws Exception {
         Integer successCount = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM flyway_schema_history WHERE success = true",
+                "SELECT COUNT(*) FROM flyway_schema_history WHERE success = true AND version <> '0'",
                 Integer.class
         );
         Integer failedCount = jdbcTemplate.queryForObject(

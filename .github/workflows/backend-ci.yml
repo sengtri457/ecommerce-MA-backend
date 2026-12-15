@@ -68,7 +68,7 @@ jobs:
           PAYMENT_EXPIRY_WORKER_ENABLED: "false"
         run: |
           chmod +x mvnw
-          ./mvnw -B test -Dtest=PostgresFlywaySmokeTest -Dgroups=postgres -DexcludedGroups=
+          ./mvnw -B test -Dtest=PostgresFlywaySmokeTest -Dgroups=postgres -Dsurefire.excludedGroups=none -DfailIfNoTests=true
 
       - name: Run PostgreSQL schema, constraint & RLS verification script
         env:
