@@ -26,6 +26,7 @@ import com.ma.backend.modules.payment.enums.PaymentStatus;
 import com.ma.backend.modules.payment.repository.PaymentStatusHistoryRepository;
 import com.ma.backend.modules.payment.repository.PaymentTransactionRepository;
 import com.ma.backend.modules.payment.service.RefundService;
+import com.ma.backend.modules.promotion.service.PromotionService;
 import com.ma.backend.modules.user.entity.User;
 import com.ma.backend.modules.user.repository.UserRepository;
 import com.ma.backend.security.service.CurrentUserService;
@@ -59,6 +60,7 @@ public class OrderServiceImpl implements OrderService {
     private final OrderStatusTransitionPolicy transitionPolicy;
     private final CurrentUserService currentUserService;
     private final RefundService refundService;
+    private final PromotionService promotionService;
 
     @Override
     @Transactional(readOnly = true)
@@ -96,6 +98,9 @@ public class OrderServiceImpl implements OrderService {
 
         String reason = extractNote(request, "Cancelled by customer");
         releaseActiveReservationsIfPresent(order.getId(), reason);
+        if (order.getPromotionId() != null) {
+            promotionService.releaseUsageForOrder(order.getId());
+        }
         cancelPendingPaymentsIfPresent(order.getId(), "CUSTOMER_CANCEL", reason);
 
         order.setStatus(OrderStatus.CANCELLED);
@@ -161,6 +166,9 @@ public class OrderServiceImpl implements OrderService {
 
         String reason = extractNote(request, "Cancelled by administrator");
         releaseActiveReservationsIfPresent(order.getId(), reason);
+        if (order.getPromotionId() != null) {
+            promotionService.releaseUsageForOrder(order.getId());
+        }
         cancelPendingPaymentsIfPresent(order.getId(), "ADMIN_CANCEL", reason);
 
         order.setStatus(OrderStatus.CANCELLED);
@@ -223,6 +231,9 @@ public class OrderServiceImpl implements OrderService {
 
         String reason = StringUtils.hasText(note) ? note.trim() : "Payment expired; order cancelled";
         expireActiveReservationsIfPresent(order.getId(), reason);
+        if (order.getPromotionId() != null) {
+            promotionService.releaseUsageForOrder(order.getId());
+        }
 
         order.setStatus(OrderStatus.CANCELLED);
         Order saved = orderRepository.save(order);

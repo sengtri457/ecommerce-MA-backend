@@ -1,0 +1,25 @@
+package com.ma.backend.modules.promotion.dto.response;
+
+import com.ma.backend.modules.promotion.enums.DiscountType;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
+import java.math.BigDecimal;
+import java.util.UUID;
+
+@Data
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
+public class PromotionValidationResponse {
+    private UUID promotionId;
+    private String code;
+    private boolean valid;
+    private DiscountType discountType;
+    private BigDecimal discountValue;
+    private BigDecimal evaluatedSubtotal;
+    private BigDecimal discountAmount;
+    private String message;
+}

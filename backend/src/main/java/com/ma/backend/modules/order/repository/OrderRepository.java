@@ -46,4 +46,56 @@ public interface OrderRepository extends JpaRepository<Order, UUID>, JpaSpecific
 
     @Query("SELECT COALESCE(SUM(o.totalAmount), 0) FROM Order o WHERE o.status IN :statuses")
     BigDecimal sumTotalAmountByStatusIn(@Param("statuses") Collection<OrderStatus> statuses);
+
+    @Query("""
+            SELECT o.status, COUNT(o)
+            FROM Order o
+            WHERE o.createdAt >= :start
+              AND o.createdAt < :end
+            GROUP BY o.status
+            """)
+    List<Object[]> countOrdersGroupedByStatusBetween(
+            @Param("start") Instant start,
+            @Param("end") Instant end
+    );
+
+    @Query("""
+            SELECT COALESCE(SUM(o.totalAmount), 0)
+            FROM Order o
+            WHERE o.status IN :statuses
+              AND o.createdAt >= :start
+              AND o.createdAt < :end
+            """)
+    BigDecimal sumTotalAmountByStatusInAndCreatedAtBetween(
+            @Param("statuses") Collection<OrderStatus> statuses,
+            @Param("start") Instant start,
+            @Param("end") Instant end
+    );
+
+    @Query("""
+            SELECT COUNT(o)
+            FROM Order o
+            WHERE o.status IN :statuses
+              AND o.createdAt >= :start
+              AND o.createdAt < :end
+            """)
+    long countByStatusInAndCreatedAtBetween(
+            @Param("statuses") Collection<OrderStatus> statuses,
+            @Param("start") Instant start,
+            @Param("end") Instant end
+    );
+
+    @Query("""
+            SELECT o.createdAt, o.totalAmount
+            FROM Order o
+            WHERE o.status IN :statuses
+              AND o.createdAt >= :start
+              AND o.createdAt < :end
+            ORDER BY o.createdAt ASC
+            """)
+    List<Object[]> findPaidOrderTimestampsAndTotalsBetween(
+            @Param("statuses") Collection<OrderStatus> statuses,
+            @Param("start") Instant start,
+            @Param("end") Instant end
+    );
 }

@@ -336,9 +336,92 @@ Example `POST /api/v1/address` request (`AddressRequest`):
 
 ### 2.16 Admin Dashboard (`AdminDashboardController`) — `ROLE_ADMIN` Only
 
+- **Analytics Formulas & Timezone Policy (`ECOM-014` / `#25`):**
+  - Default timezone is `Asia/Phnom_Penh` (UTC+7); day boundaries evaluate `[from 00:00:00, (to + 1 day) 00:00:00)` converted to UTC `Instant`. When `from`/`to` are omitted, the window defaults to the trailing 30 days (max window: 366 days).
+  - `grossSales`: `SUM(orders.total_amount)` for recognized paid statuses (`PAID`, `PROCESSING`, `READY_FOR_PICKUP`, `DISPATCHED`, `OUT_FOR_DELIVERY`, `DELIVERED`), excluding `PAYMENT_PENDING`, `CANCELLED`, and `REFUNDED`.
+  - `completedRefundAmount`: `SUM(refund_requests.amount)` where `status = 'COMPLETED'` and `completed_at` falls in the requested window.
+  - `netSales`: `grossSales - completedRefundAmount`.
+  - `averageOrderValue`: `grossSales / paidOrders` (`0.00` when `paidOrders = 0`).
+
 | Method | Path | ID Type | Request / Response | Status |
 |---|---|---|---|---|
 | `GET` | `/api/v1/admin/dashboard/summary` | — | Optional `lowStockThreshold` (default `5`) -> `200 OK` (`SuccessResponse<AdminCommerceSummaryResponse>`) | Implemented |
+| `GET` | `/api/v1/admin/dashboard/analytics` | — | Optional `from`, `to` (`YYYY-MM-DD`), `timezone` -> `200 OK` (`SuccessResponse<AdminSalesAnalyticsResponse>`) | Implemented |
+| `GET` | `/api/v1/admin/dashboard/top-products` | — | Optional `from`, `to`, `timezone`, `limit` (`1`–`50`) -> `200 OK` (`SuccessResponse<List<TopProductSalesResponse>>`) | Implemented |
+
+### 2.17 Customer Wishlist (`WishlistController`) — Authenticated Active User (UUID Principal)
+
+| Method | Path | ID Type | Request / Response | Status |
+|---|---|---|---|---|
+| `GET` | `/api/v1/wishlist` | — | `Pageable` -> `200 OK` (`PaginationResponse<List<WishlistItemResponse>>`) | Implemented |
+| `POST` | `/api/v1/wishlist/{productId}` | `Integer` | Idempotent add -> `201 Created` (`SuccessResponse<WishlistItemResponse>`) | Implemented |
+| `DELETE` | `/api/v1/wishlist/{productId}` | `Integer` | Remove from wishlist -> `204 No Content` | Implemented |
+| `GET` | `/api/v1/wishlist/check/{productId}` | `Integer` | `200 OK` (`SuccessResponse<WishlistCheckResponse>`) | Implemented |
+
+### 2.18 Public Product Reviews (`PublicReviewController`) — Public (`GET /api/v1/catalog/**`)
+
+| Method | Path | ID Type | Request / Response | Status |
+|---|---|---|---|---|
+| `GET` | `/api/v1/catalog/products/{productId}/reviews` | `Integer` | `Pageable` -> `200 OK` (`PaginationResponse<List<ReviewResponse>>`) | Implemented |
+| `GET` | `/api/v1/catalog/products/{productId}/reviews/summary` | `Integer` | `200 OK` (`SuccessResponse<ProductRatingSummaryResponse>`) | Implemented |
+
+### 2.19 Customer Product Reviews (`CustomerReviewController`) — Authenticated Verified Purchaser (`PAID` or `DELIVERED` Order)
+
+| Method | Path | ID Type | Request / Response | Status |
+|---|---|---|---|---|
+| `POST` | `/api/v1/products/{productId}/reviews` | `Integer` | `CreateReviewRequest` -> `201 Created` (`SuccessResponse<ReviewResponse>`, `403` if no `PAID`/`DELIVERED` order, `409` if duplicate) | Implemented |
+| `PUT` | `/api/v1/products/{productId}/reviews/{reviewId}` | `Integer`, `UUID` | `UpdateReviewRequest` -> `200 OK` (`SuccessResponse<ReviewResponse>`) | Implemented |
+| `DELETE` | `/api/v1/products/{productId}/reviews/{reviewId}` | `Integer`, `UUID` | Owner delete -> `204 No Content` | Implemented |
+
+### 2.20 Admin Product Reviews (`AdminReviewController`) — `ROLE_ADMIN` Only
+
+| Method | Path | ID Type | Request / Response | Status |
+|---|---|---|---|---|
+| `GET` | `/api/v1/admin/reviews` | — | `AdminReviewFilterRequest` + `Pageable` -> `200 OK` (`PaginationResponse<List<ReviewResponse>>`) | Implemented |
+| `DELETE` | `/api/v1/admin/reviews/{reviewId}` | `UUID` | Moderation delete + rating sync -> `204 No Content` | Implemented |
+
+### 2.21 Admin Promotions (`AdminPromotionController`) — `ROLE_ADMIN` Only
+
+| Method | Path | ID Type | Request / Response | Status |
+|---|---|---|---|---|
+| `GET` | `/api/v1/admin/promotions` | — | `AdminPromotionFilterRequest` + `Pageable` -> `200 OK` (`PaginationResponse<List<PromotionResponse>>`) | Implemented |
+| `GET` | `/api/v1/admin/promotions/{promotionId}` | `UUID` | `200 OK` (`SuccessResponse<PromotionResponse>`) | Implemented |
+| `POST` | `/api/v1/admin/promotions` | — | `PromotionRequest` -> `201 Created` (`SuccessResponse<PromotionResponse>`) | Implemented |
+| `PUT` | `/api/v1/admin/promotions/{promotionId}` | `UUID` | `PromotionRequest` -> `200 OK` (`SuccessResponse<PromotionResponse>`) | Implemented |
+| `PATCH` | `/api/v1/admin/promotions/{promotionId}/status` | `UUID` | Query param `isActive` -> `204 No Content` | Implemented |
+| `DELETE` | `/api/v1/admin/promotions/{promotionId}` | `UUID` | `204 No Content` (`409` if already used) | Implemented |
+
+### 2.22 Storefront Promotions (`PromotionController`) — Authenticated Active User (UUID Principal)
+
+| Method | Path | ID Type | Request / Response | Status |
+|---|---|---|---|---|
+| `POST` | `/api/v1/promotions/validate` | — | `ValidatePromotionRequest` -> `200 OK` (`SuccessResponse<PromotionValidationResponse>`) | Implemented |
+
+### 2.23 Public Storefront CMS (`PublicStorefrontController`) — Public (`GET /api/v1/storefront/**`)
+
+| Method | Path | ID Type | Request / Response | Status |
+|---|---|---|---|---|
+| `GET` | `/api/v1/storefront/banners` | — | Active banners in schedule window -> `200 OK` (`SuccessResponse<List<BannerResponse>>`) | Implemented |
+| `GET` | `/api/v1/storefront/settings` | — | Public store metadata & KHR rate -> `200 OK` (`SuccessResponse<PublicStoreSettingsResponse>`) | Implemented |
+
+### 2.24 Admin Home Banners (`AdminBannerController`) — `ROLE_ADMIN` Only
+
+| Method | Path | ID Type | Request / Response | Status |
+|---|---|---|---|---|
+| `GET` | `/api/v1/admin/banners` | — | Ordered list -> `200 OK` (`SuccessResponse<List<BannerResponse>>`) | Implemented |
+| `GET` | `/api/v1/admin/banners/{bannerId}` | `UUID` | `200 OK` (`SuccessResponse<BannerResponse>`) | Implemented |
+| `POST` | `/api/v1/admin/banners` | — | JSON `BannerRequest` (`imageUrl`) -> `201 Created` (`SuccessResponse<BannerResponse>`) | Implemented |
+| `PUT` | `/api/v1/admin/banners/{bannerId}` | `UUID` | JSON `BannerRequest` (`imageUrl`) -> `200 OK` (`SuccessResponse<BannerResponse>`) | Implemented |
+| `PATCH` | `/api/v1/admin/banners/{bannerId}/status` | `UUID` | Query param `isActive` -> `204 No Content` | Implemented |
+| `PATCH` | `/api/v1/admin/banners/reorder` | — | `BannerReorderRequest` -> `204 No Content` | Implemented |
+| `DELETE` | `/api/v1/admin/banners/{bannerId}` | `UUID` | `204 No Content` | Implemented |
+
+### 2.25 Admin Store Settings (`AdminStoreSettingsController`) — `ROLE_ADMIN` Only
+
+| Method | Path | ID Type | Request / Response | Status |
+|---|---|---|---|---|
+| `GET` | `/api/v1/admin/settings` | — | `200 OK` (`SuccessResponse<AdminStoreSettingsResponse>`) | Implemented |
+| `PUT` | `/api/v1/admin/settings` | — | `UpdateStoreSettingsRequest` -> `200 OK` (`SuccessResponse<AdminStoreSettingsResponse>`) | Implemented |
 
 ---
 
@@ -349,5 +432,4 @@ Core commerce scope ends at **Checkout -> Bakong KHQR Payment -> Customer Refund
 | Module | Planned Paths / Scope | Target Backlog Issue | Status |
 |---|---|---|---|
 | **Courier & Delivery Tracking (Deferred)** | `/api/v1/courier/**`, `/api/v1/orders/{orderId}/tracking`, `/api/v1/admin/couriers/**` | `ECOM-011` (#22) – `ECOM-013` (#24) (Descoped) | Planned |
-| **Admin Store Settings (Optional)** | `/api/v1/admin/settings` | `ECOM-014` (#25) | Planned |
 | **API Keys & Webhooks (Deferred)** | `/api/v1/admin/api-keys/**`, `/api/v1/admin/webhooks/**` | `ECOM-015` (#26) (Descoped) | Planned |

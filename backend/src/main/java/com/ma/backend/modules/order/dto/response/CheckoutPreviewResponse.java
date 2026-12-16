@@ -20,6 +20,7 @@ public class CheckoutPreviewResponse {
     private BigDecimal shippingFee;
     private BigDecimal discountAmount;
     private BigDecimal totalAmount;
+    private String appliedPromoCode;
     private String currency;
     private BigDecimal exchangeRate;
     private String paymentMethod;

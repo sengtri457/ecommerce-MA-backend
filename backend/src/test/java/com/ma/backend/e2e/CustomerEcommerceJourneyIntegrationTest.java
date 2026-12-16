@@ -159,13 +159,19 @@ class CustomerEcommerceJourneyIntegrationTest {
 
     @AfterEach
     void tearDown() {
+        jdbcTemplate.execute("DROP TABLE IF EXISTS store_settings");
+        jdbcTemplate.execute("DROP TABLE IF EXISTS home_banners");
         jdbcTemplate.execute("DROP TABLE IF EXISTS refund_requests");
         jdbcTemplate.execute("DROP TABLE IF EXISTS payment_status_history");
         jdbcTemplate.execute("DROP TABLE IF EXISTS payment_transactions");
+        jdbcTemplate.execute("DROP TABLE IF EXISTS promotion_usages");
+        jdbcTemplate.execute("DROP TABLE IF EXISTS promotions");
         jdbcTemplate.execute("DROP TABLE IF EXISTS inventory_reservations");
         jdbcTemplate.execute("DROP TABLE IF EXISTS order_status_history");
         jdbcTemplate.execute("DROP TABLE IF EXISTS order_items");
         jdbcTemplate.execute("DROP TABLE IF EXISTS orders");
+        jdbcTemplate.execute("DROP TABLE IF EXISTS product_reviews");
+        jdbcTemplate.execute("DROP TABLE IF EXISTS user_wishlist");
         jdbcTemplate.execute("DROP TABLE IF EXISTS user_cart_items");
         jdbcTemplate.execute("DROP TABLE IF EXISTS user_addresses");
         jdbcTemplate.execute("DROP TABLE IF EXISTS product_images");

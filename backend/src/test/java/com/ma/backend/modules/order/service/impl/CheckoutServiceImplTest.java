@@ -10,6 +10,7 @@ import com.ma.backend.modules.cart.repository.CartItemRepository;
 import com.ma.backend.modules.catalog.entity.Product;
 import com.ma.backend.modules.catalog.entity.ProductImage;
 import com.ma.backend.modules.catalog.entity.ProductVariant;
+import com.ma.backend.modules.cms.service.StoreSettingsService;
 import com.ma.backend.modules.inventory.service.InventoryReservationService;
 import com.ma.backend.modules.order.dto.request.CheckoutPreviewRequest;
 import com.ma.backend.modules.order.dto.request.PlaceOrderRequest;
@@ -22,6 +23,8 @@ import com.ma.backend.modules.order.enums.OrderStatus;
 import com.ma.backend.modules.order.repository.OrderRepository;
 import com.ma.backend.modules.order.repository.OrderStatusHistoryRepository;
 import com.ma.backend.modules.payment.config.PaymentExpiryProperties;
+import com.ma.backend.modules.promotion.dto.AppliedPromotionResult;
+import com.ma.backend.modules.promotion.service.PromotionService;
 import com.ma.backend.modules.user.entity.User;
 import com.ma.backend.modules.user.enums.Role;
 import com.ma.backend.modules.user.repository.UserRepository;
@@ -72,6 +75,12 @@ class CheckoutServiceImplTest {
     private InventoryReservationService inventoryReservationService;
 
     @Mock
+    private PromotionService promotionService;
+
+    @Mock
+    private StoreSettingsService storeSettingsService;
+
+    @Mock
     private CurrentUserService currentUserService;
 
     private PaymentExpiryProperties paymentExpiryProperties;
@@ -87,6 +96,8 @@ class CheckoutServiceImplTest {
                 orderRepository,
                 orderStatusHistoryRepository,
                 inventoryReservationService,
+                promotionService,
+                storeSettingsService,
                 currentUserService,
                 paymentExpiryProperties
         );
@@ -321,6 +332,70 @@ class CheckoutServiceImplTest {
                 anyList(),
                 eq(Duration.ofMinutes(20))
         );
+    }
+
+    @Test
+    void placeOrderAppliesPromoDiscountRecordsPromotionIdAndRedeemsUsage() {
+        UUID userId = UUID.randomUUID();
+        UUID addressId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        UUID promoId = UUID.randomUUID();
+        User user = activeUser(userId);
+        UserAddress address = validAddress(addressId, user);
+        Product product = activeProduct(15, new BigDecimal("60.00"));
+        ProductVariant variant = activeVariant(UUID.randomUUID(), product, "SKU-15", 5, null);
+        CartItem selected = cartItem(user, variant, 2, true);
+
+        PlaceOrderRequest req = new PlaceOrderRequest();
+        req.setShippingAddressId(addressId);
+        req.setPromoCode("save20");
+
+        AppliedPromotionResult applied = new AppliedPromotionResult(promoId, "SAVE20", new BigDecimal("24.00"));
+        when(currentUserService.getUserId()).thenReturn(userId);
+        when(userRepository.findByIdForUpdate(userId)).thenReturn(Optional.of(user));
+        when(orderRepository.findByCustomerIdAndIdempotencyKey(userId, "idem-promo")).thenReturn(Optional.empty());
+        when(userAddressRepository.findByIdAndUserId(addressId, userId)).thenReturn(Optional.of(address));
+        when(cartItemRepository.findByUserIdOrderByCreatedAtAsc(userId)).thenReturn(List.of(selected));
+        when(promotionService.previewPromotionForCheckout(userId, "save20", new BigDecimal("120.00")))
+                .thenReturn(applied);
+        when(promotionService.redeemPromotionForOrder(userId, orderId, "save20", new BigDecimal("120.00")))
+                .thenReturn(applied);
+        when(orderRepository.saveAndFlush(any(Order.class))).thenAnswer(inv -> {
+            Order o = inv.getArgument(0);
+            o.setId(orderId);
+            o.setCreatedAt(Instant.now());
+            return o;
+        });
+
+        CheckoutOrderResponse response = checkoutService.placeOrder(req, "idem-promo");
+
+        assertEquals("SAVE20", response.getAppliedPromoCode());
+        assertEquals(new BigDecimal("24.00"), response.getDiscountAmount());
+        assertEquals(new BigDecimal("96.00"), response.getTotalAmount());
+        verify(promotionService).redeemPromotionForOrder(userId, orderId, "save20", new BigDecimal("120.00"));
+    }
+
+    @Test
+    void previewCheckoutUsesConfiguredStoreExchangeRateKhr() {
+        UUID userId = UUID.randomUUID();
+        UUID addressId = UUID.randomUUID();
+        User user = activeUser(userId);
+        UserAddress address = validAddress(addressId, user);
+        Product product = activeProduct(10, new BigDecimal("50.00"));
+        ProductVariant variant = activeVariant(UUID.randomUUID(), product, "SKU-FX", 5, null);
+        CartItem selected = cartItem(user, variant, 1, true);
+
+        CheckoutPreviewRequest req = new CheckoutPreviewRequest();
+        req.setShippingAddressId(addressId);
+
+        when(currentUserService.getUserId()).thenReturn(userId);
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(userAddressRepository.findByIdAndUserId(addressId, userId)).thenReturn(Optional.of(address));
+        when(cartItemRepository.findByUserIdOrderByCreatedAtAsc(userId)).thenReturn(List.of(selected));
+        when(storeSettingsService.getActiveExchangeRateKhr()).thenReturn(new BigDecimal("4050.50"));
+
+        CheckoutPreviewResponse preview = checkoutService.previewCheckout(req);
+        assertEquals(new BigDecimal("4050.50"), preview.getExchangeRate());
     }
 
     private User activeUser(UUID id) {

@@ -1,10 +1,16 @@
+DROP TABLE IF EXISTS store_settings;
+DROP TABLE IF EXISTS home_banners;
 DROP TABLE IF EXISTS refund_requests;
 DROP TABLE IF EXISTS payment_status_history;
 DROP TABLE IF EXISTS payment_transactions;
+DROP TABLE IF EXISTS promotion_usages;
+DROP TABLE IF EXISTS promotions;
 DROP TABLE IF EXISTS inventory_reservations;
 DROP TABLE IF EXISTS order_status_history;
 DROP TABLE IF EXISTS order_items;
 DROP TABLE IF EXISTS orders;
+DROP TABLE IF EXISTS product_reviews;
+DROP TABLE IF EXISTS user_wishlist;
 DROP TABLE IF EXISTS user_cart_items;
 DROP TABLE IF EXISTS user_addresses;
 DROP TABLE IF EXISTS product_images;
@@ -254,3 +260,73 @@ CREATE TABLE refund_requests (
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE TABLE user_wishlist (
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    product_id INT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, product_id)
+);
+
+CREATE TABLE product_reviews (
+    id UUID PRIMARY KEY,
+    product_id INT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    rating DECIMAL(2, 1) NOT NULL,
+    title VARCHAR(255),
+    comment TEXT,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uq_product_reviews_product_user UNIQUE (product_id, user_id)
+);
+
+CREATE TABLE promotions (
+    id UUID PRIMARY KEY,
+    code VARCHAR(50) UNIQUE NOT NULL,
+    discount_type VARCHAR(20) NOT NULL,
+    discount_value DECIMAL(10, 2) NOT NULL,
+    min_order_amount DECIMAL(10, 2) NOT NULL DEFAULT 0.00,
+    max_discount_amount DECIMAL(10, 2),
+    max_usage INT,
+    max_usage_per_user INT NOT NULL DEFAULT 1,
+    times_used INT NOT NULL DEFAULT 0,
+    starts_at TIMESTAMP WITH TIME ZONE,
+    expires_at TIMESTAMP WITH TIME ZONE,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+CREATE TABLE promotion_usages (
+    id UUID PRIMARY KEY,
+    promotion_id UUID NOT NULL REFERENCES promotions(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    order_id UUID NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+    used_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE home_banners (
+    id UUID PRIMARY KEY,
+    title VARCHAR(255) NOT NULL,
+    subtitle TEXT,
+    image_url TEXT NOT NULL,
+    link_type VARCHAR(30),
+    link_target VARCHAR(255),
+    display_order INT NOT NULL DEFAULT 0,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    starts_at TIMESTAMP WITH TIME ZONE,
+    expires_at TIMESTAMP WITH TIME ZONE
+);
+
+CREATE TABLE store_settings (
+    id UUID PRIMARY KEY,
+    store_name VARCHAR(100) NOT NULL DEFAULT 'MA Atelier',
+    support_email VARCHAR(150) NOT NULL DEFAULT 'contact@ma-atelier.com',
+    support_phone VARCHAR(30) NOT NULL DEFAULT '+855 23 999 888',
+    currency VARCHAR(3) NOT NULL DEFAULT 'USD',
+    exchange_rate_khr DECIMAL(8, 2) NOT NULL DEFAULT 4100.00,
+    vat_number VARCHAR(50),
+    auto_assign_couriers BOOLEAN NOT NULL DEFAULT TRUE,
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+INSERT INTO store_settings (id, store_name, support_email, support_phone, currency, exchange_rate_khr, auto_assign_couriers)
+VALUES ('00000000-0000-0000-0000-000000000001', 'MA Atelier', 'contact@ma-atelier.com', '+855 23 999 888', 'USD', 4100.00, TRUE);

@@ -8,6 +8,8 @@ import com.ma.backend.modules.catalog.entity.Product;
 import com.ma.backend.modules.catalog.entity.ProductImage;
 import com.ma.backend.modules.catalog.entity.ProductVariant;
 import com.ma.backend.modules.catalog.entity.Subcategory;
+import com.ma.backend.modules.cms.entity.HomeBanner;
+import com.ma.backend.modules.cms.entity.StoreSettings;
 import com.ma.backend.modules.inventory.entity.InventoryReservation;
 import com.ma.backend.modules.order.entity.Order;
 import com.ma.backend.modules.order.entity.OrderItem;
@@ -15,7 +17,11 @@ import com.ma.backend.modules.order.entity.OrderStatusHistory;
 import com.ma.backend.modules.payment.entity.PaymentStatusHistory;
 import com.ma.backend.modules.payment.entity.PaymentTransaction;
 import com.ma.backend.modules.payment.entity.RefundRequest;
+import com.ma.backend.modules.promotion.entity.Promotion;
+import com.ma.backend.modules.promotion.entity.PromotionUsage;
+import com.ma.backend.modules.review.entity.ProductReview;
 import com.ma.backend.modules.user.entity.User;
+import com.ma.backend.modules.wishlist.entity.WishlistItem;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.JoinColumn;
@@ -67,12 +73,18 @@ class FlywayMigrationVerificationTest {
             PaymentTransaction.class,
             PaymentStatusHistory.class,
             RefundRequest.class,
+            Promotion.class,
+            PromotionUsage.class,
+            WishlistItem.class,
+            ProductReview.class,
             Department.class,
             Category.class,
             Subcategory.class,
             Product.class,
             ProductImage.class,
-            ProductVariant.class
+            ProductVariant.class,
+            HomeBanner.class,
+            StoreSettings.class
     );
 
     @Test
@@ -88,6 +100,7 @@ class FlywayMigrationVerificationTest {
         assertTrue(migrations.containsKey("V1_6__payment_transactions.sql"));
         assertTrue(migrations.containsKey("V1_7__retire_legacy_khqr_expiry_function.sql"));
         assertTrue(migrations.containsKey("V1_8__refund_requests_and_payment_refund_status.sql"));
+        assertTrue(migrations.containsKey("V1_9__analytics_reporting_indexes.sql"));
 
         List<MigrationVersion> versions = new ArrayList<>();
         Set<MigrationVersion> seen = new HashSet<>();
@@ -230,6 +243,14 @@ class FlywayMigrationVerificationTest {
         for (String token : expectedTokens) {
             assertTrue(v18.contains(token), "V1_8 missing expected token: " + token);
         }
+    }
+
+    @Test
+    void v19MigrationAddsAnalyticsReportingIndexes() throws IOException {
+        String v19 = loadMigrations().get("V1_9__analytics_reporting_indexes.sql");
+        assertNotNull(v19);
+        assertTrue(v19.contains("idx_orders_status_created_at"));
+        assertTrue(v19.contains("idx_refund_req_status_completed_at"));
     }
 
     @Test

@@ -12,6 +12,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -47,4 +48,16 @@ public interface RefundRequestRepository extends JpaRepository<RefundRequest, UU
 
     @Query("SELECT COALESCE(SUM(r.amount), 0) FROM RefundRequest r WHERE r.status = com.ma.backend.modules.payment.enums.RefundStatus.COMPLETED")
     BigDecimal sumCompletedRefundAmount();
+
+    @Query("""
+            SELECT COALESCE(SUM(r.amount), 0)
+            FROM RefundRequest r
+            WHERE r.status = com.ma.backend.modules.payment.enums.RefundStatus.COMPLETED
+              AND r.completedAt >= :start
+              AND r.completedAt < :end
+            """)
+    BigDecimal sumCompletedRefundAmountBetween(
+            @Param("start") Instant start,
+            @Param("end") Instant end
+    );
 }

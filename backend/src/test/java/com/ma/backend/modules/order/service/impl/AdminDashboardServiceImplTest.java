@@ -3,7 +3,10 @@ package com.ma.backend.modules.order.service.impl;
 import com.ma.backend.common.exception.BadRequestException;
 import com.ma.backend.modules.catalog.repository.ProductVariantRepository;
 import com.ma.backend.modules.order.dto.response.AdminCommerceSummaryResponse;
+import com.ma.backend.modules.order.dto.response.AdminSalesAnalyticsResponse;
+import com.ma.backend.modules.order.dto.response.TopProductSalesResponse;
 import com.ma.backend.modules.order.enums.OrderStatus;
+import com.ma.backend.modules.order.repository.OrderItemRepository;
 import com.ma.backend.modules.order.repository.OrderRepository;
 import com.ma.backend.modules.payment.enums.RefundStatus;
 import com.ma.backend.modules.payment.repository.RefundRequestRepository;
@@ -15,10 +18,17 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -26,6 +36,8 @@ class AdminDashboardServiceImplTest {
 
     @Mock
     private OrderRepository orderRepository;
+    @Mock
+    private OrderItemRepository orderItemRepository;
     @Mock
     private RefundRequestRepository refundRequestRepository;
     @Mock
@@ -39,6 +51,7 @@ class AdminDashboardServiceImplTest {
     void setUp() {
         service = new AdminDashboardServiceImpl(
                 orderRepository,
+                orderItemRepository,
                 refundRequestRepository,
                 productVariantRepository,
                 userRepository
@@ -73,5 +86,69 @@ class AdminDashboardServiceImplTest {
     @Test
     void getCommerceSummaryRejectsNegativeLowStockThreshold() {
         assertThrows(BadRequestException.class, () -> service.getCommerceSummary(-1));
+    }
+
+    @Test
+    void getSalesAnalyticsComputesFormulasAndRespectsPhnomPenhBoundaries() {
+        LocalDate from = LocalDate.of(2026, 12, 10);
+        LocalDate to = LocalDate.of(2026, 12, 11);
+        Instant expectedStart = Instant.parse("2026-12-09T17:00:00Z"); // 2026-12-10 00:00 UTC+7
+        Instant expectedEnd = Instant.parse("2026-12-11T17:00:00Z");   // 2026-12-12 00:00 UTC+7
+
+        when(orderRepository.countOrdersGroupedByStatusBetween(expectedStart, expectedEnd)).thenReturn(List.of(
+                new Object[]{OrderStatus.PAID, 2L},
+                new Object[]{OrderStatus.CANCELLED, 1L},
+                new Object[]{OrderStatus.REFUNDED, 1L}
+        ));
+        when(orderRepository.countByStatusInAndCreatedAtBetween(anyCollection(), eq(expectedStart), eq(expectedEnd)))
+                .thenReturn(2L);
+        when(orderRepository.sumTotalAmountByStatusInAndCreatedAtBetween(anyCollection(), eq(expectedStart), eq(expectedEnd)))
+                .thenReturn(new BigDecimal("250.00"));
+        when(refundRequestRepository.sumCompletedRefundAmountBetween(expectedStart, expectedEnd))
+                .thenReturn(new BigDecimal("50.00"));
+        when(orderRepository.findPaidOrderTimestampsAndTotalsBetween(anyCollection(), eq(expectedStart), eq(expectedEnd)))
+                .thenReturn(List.of(
+                        new Object[]{Instant.parse("2026-12-09T17:30:00Z"), new BigDecimal("100.00")}, // Dec 10 00:30 UTC+7
+                        new Object[]{Instant.parse("2026-12-11T16:59:59Z"), new BigDecimal("150.00")}  // Dec 11 23:59 UTC+7
+                ));
+
+        AdminSalesAnalyticsResponse analytics = service.getSalesAnalytics(from, to, "Asia/Phnom_Penh");
+
+        assertEquals(new BigDecimal("250.00"), analytics.getGrossSales());
+        assertEquals(new BigDecimal("50.00"), analytics.getCompletedRefundAmount());
+        assertEquals(new BigDecimal("200.00"), analytics.getNetSales());
+        assertEquals(4L, analytics.getTotalOrders());
+        assertEquals(2L, analytics.getPaidOrders());
+        assertEquals(new BigDecimal("125.00"), analytics.getAverageOrderValue());
+        assertEquals(2, analytics.getDailySales().size());
+        assertEquals(LocalDate.of(2026, 12, 10), analytics.getDailySales().get(0).getDate());
+        assertEquals(LocalDate.of(2026, 12, 11), analytics.getDailySales().get(1).getDate());
+    }
+
+    @Test
+    void getSalesAnalyticsAndTopProductsHandleEmptyDatasetsAndInvalidInputs() {
+        LocalDate from = LocalDate.of(2026, 12, 1);
+        LocalDate to = LocalDate.of(2026, 12, 2);
+
+        when(orderRepository.countOrdersGroupedByStatusBetween(any(), any())).thenReturn(List.of());
+        when(orderRepository.countByStatusInAndCreatedAtBetween(anyCollection(), any(), any())).thenReturn(0L);
+        when(orderRepository.sumTotalAmountByStatusInAndCreatedAtBetween(anyCollection(), any(), any())).thenReturn(BigDecimal.ZERO);
+        when(refundRequestRepository.sumCompletedRefundAmountBetween(any(), any())).thenReturn(BigDecimal.ZERO);
+        when(orderRepository.findPaidOrderTimestampsAndTotalsBetween(anyCollection(), any(), any())).thenReturn(List.of());
+
+        AdminSalesAnalyticsResponse empty = service.getSalesAnalytics(from, to, "UTC");
+        assertEquals(new BigDecimal("0.00"), empty.getGrossSales());
+        assertEquals(new BigDecimal("0.00"), empty.getNetSales());
+        assertEquals(new BigDecimal("0.00"), empty.getAverageOrderValue());
+        assertTrue(empty.getDailySales().isEmpty());
+
+        when(orderItemRepository.findTopSellingProducts(anyCollection(), any(), any(), any())).thenReturn(List.of());
+        List<TopProductSalesResponse> topEmpty = service.getTopProducts(from, to, "UTC", 5);
+        assertTrue(topEmpty.isEmpty());
+        verify(orderItemRepository).findTopSellingProducts(anyCollection(), any(), any(), any());
+
+        assertThrows(BadRequestException.class, () -> service.getSalesAnalytics(to, from, "UTC"));
+        assertThrows(BadRequestException.class, () -> service.getSalesAnalytics(from, to, "Mars/Olympus"));
+        assertThrows(BadRequestException.class, () -> service.getTopProducts(from, to, "UTC", 0));
     }
 }
