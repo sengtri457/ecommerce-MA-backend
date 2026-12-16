@@ -2,6 +2,7 @@ package com.ma.backend.modules.wishlist.service.impl;
 
 import com.ma.backend.common.exception.ResourceNotFoundException;
 import com.ma.backend.common.exception.UnauthorizedException;
+import com.ma.backend.modules.catalog.dto.response.ProductVariantResponse;
 import com.ma.backend.modules.catalog.entity.Product;
 import com.ma.backend.modules.catalog.entity.ProductImage;
 import com.ma.backend.modules.catalog.entity.ProductVariant;
@@ -21,6 +22,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -101,11 +103,14 @@ public class WishlistServiceImpl implements WishlistService {
         Product product = item.getProduct();
         String primaryImageUrl = product.getImages() == null ? null
                 : product.getImages().stream().findFirst().map(ProductImage::getImageUrl).orElse(null);
-        boolean inStock = product.getVariants() != null && product.getVariants().stream()
-                .anyMatch(v -> Boolean.TRUE.equals(v.getIsActive())
-                        && v.getDeletedAt() == null
-                        && v.getStockQuantity() != null
-                        && v.getStockQuantity() > 0);
+        List<ProductVariantResponse> activeVariants = product.getVariants() == null
+                ? List.of()
+                : product.getVariants().stream()
+                        .filter(v -> Boolean.TRUE.equals(v.getIsActive()) && v.getDeletedAt() == null)
+                        .map(this::toVariantResponse)
+                        .toList();
+        boolean inStock = activeVariants.stream()
+                .anyMatch(v -> v.stockQuantity() != null && v.stockQuantity() > 0);
 
         return WishlistItemResponse.builder()
                 .productId(product.getId())
@@ -119,7 +124,21 @@ public class WishlistServiceImpl implements WishlistService {
                 .reviewCount(product.getReviewCount())
                 .primaryImageUrl(primaryImageUrl)
                 .inStock(inStock)
+                .variants(activeVariants)
                 .addedAt(item.getCreatedAt())
                 .build();
+    }
+
+    private ProductVariantResponse toVariantResponse(ProductVariant v) {
+        return new ProductVariantResponse(
+                v.getId(),
+                v.getSku(),
+                v.getColorName(),
+                v.getColorHex(),
+                v.getSize(),
+                v.getStockQuantity(),
+                v.getPriceOverride(),
+                v.getCreatedAt()
+        );
     }
 }

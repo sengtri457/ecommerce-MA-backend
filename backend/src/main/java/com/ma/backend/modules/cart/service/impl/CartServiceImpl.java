@@ -120,6 +120,22 @@ public class CartServiceImpl implements CartService {
 
     @Override
     @Transactional
+    public CartResponse selectAllItems(boolean selected) {
+        UUID userId = currentUserService.getUserId();
+        lockActiveUser(userId);
+
+        List<CartItem> items = cartItemRepository.findByUserIdOrderByCreatedAtAsc(userId);
+        if (!items.isEmpty()) {
+            for (CartItem item : items) {
+                item.setSelected(selected);
+            }
+            cartItemRepository.saveAll(items);
+        }
+        return buildCartResponse(userId);
+    }
+
+    @Override
+    @Transactional
     public CartResponse removeItem(UUID cartItemId) {
         UUID userId = currentUserService.getUserId();
         lockActiveUser(userId);
@@ -198,6 +214,9 @@ public class CartServiceImpl implements CartService {
         BigDecimal unitPrice = (variant.getPriceOverride() != null
                 ? variant.getPriceOverride()
                 : product.getBasePrice()).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal originalPrice = (product.getOriginalPrice() != null
+                ? product.getOriginalPrice()
+                : unitPrice).setScale(2, RoundingMode.HALF_UP);
         BigDecimal lineTotal = unitPrice.multiply(BigDecimal.valueOf(item.getQuantity()))
                 .setScale(2, RoundingMode.HALF_UP);
 
@@ -228,6 +247,7 @@ public class CartServiceImpl implements CartService {
                 .size(variant.getSize())
                 .imageUrl(primaryImageUrl)
                 .displayUnitPrice(unitPrice)
+                .originalPrice(originalPrice)
                 .lineTotal(lineTotal)
                 .quantity(item.getQuantity())
                 .availableStock(stock)

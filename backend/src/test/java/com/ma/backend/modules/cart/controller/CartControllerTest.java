@@ -26,6 +26,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -133,6 +134,20 @@ class CartControllerTest {
         mockMvc.perform(delete("/api/v1/cart"))
                 .andExpect(status().isNoContent());
         verify(cartService).clearCart();
+
+        when(cartService.selectAllItems(false)).thenReturn(CartResponse.builder()
+                .items(List.of())
+                .totalLineItems(1)
+                .totalQuantity(2)
+                .selectedQuantity(0)
+                .estimatedSubtotal(new BigDecimal("0.00"))
+                .currency("USD")
+                .build());
+
+        mockMvc.perform(patch("/api/v1/cart/select-all").param("selected", "false"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.selectedQuantity").value(0));
+        verify(cartService).selectAllItems(false);
     }
 
     private CartResponse sampleCart(UUID itemId) {
@@ -147,6 +162,7 @@ class CartControllerTest {
                 .colorHex("#111111")
                 .size("M")
                 .displayUnitPrice(new BigDecimal("50.00"))
+                .originalPrice(new BigDecimal("70.00"))
                 .lineTotal(new BigDecimal("100.00"))
                 .quantity(2)
                 .availableStock(10)

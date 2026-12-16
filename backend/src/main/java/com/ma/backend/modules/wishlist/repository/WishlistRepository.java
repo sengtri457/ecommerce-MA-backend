@@ -35,5 +35,14 @@ public interface WishlistRepository extends JpaRepository<WishlistItem, Wishlist
 
     Optional<WishlistItem> findByIdUserIdAndIdProductId(UUID userId, Integer productId);
 
+    @Query("""
+            SELECT COUNT(w) FROM WishlistItem w
+            JOIN w.product p
+            WHERE w.id.userId = :userId
+              AND p.isActive = true
+              AND p.deletedAt IS NULL
+            """)
+    long countActiveByUserId(@Param("userId") UUID userId);
+
     void deleteByIdUserIdAndIdProductId(UUID userId, Integer productId);
 }

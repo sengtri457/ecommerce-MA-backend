@@ -3,6 +3,8 @@ package com.ma.backend.modules.user.service.impl;
 import com.ma.backend.common.exception.BadRequestException;
 import com.ma.backend.common.exception.ResourceNotFoundException;
 import com.ma.backend.common.exception.UnauthorizedException;
+import com.ma.backend.modules.address.repository.UserAddressRepository;
+import com.ma.backend.modules.order.repository.OrderRepository;
 import com.ma.backend.modules.user.dto.request.AdminUserFilterRequest;
 import com.ma.backend.modules.user.dto.request.AdminUserRoleUpdateRequest;
 import com.ma.backend.modules.user.dto.request.AdminUserStatusUpdateRequest;
@@ -12,6 +14,7 @@ import com.ma.backend.modules.user.entity.User;
 import com.ma.backend.modules.user.enums.Role;
 import com.ma.backend.modules.user.mapper.UserMapper;
 import com.ma.backend.modules.user.repository.UserRepository;
+import com.ma.backend.modules.wishlist.repository.WishlistRepository;
 import com.ma.backend.security.service.CurrentUserService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -45,6 +48,15 @@ class UserServiceImplTest {
     private UserRepository userRepository;
 
     @Mock
+    private OrderRepository orderRepository;
+
+    @Mock
+    private WishlistRepository wishlistRepository;
+
+    @Mock
+    private UserAddressRepository userAddressRepository;
+
+    @Mock
     private CurrentUserService currentUserService;
 
     private UserServiceImpl userService;
@@ -52,21 +64,34 @@ class UserServiceImplTest {
     @BeforeEach
     void setUp() {
         UserMapper userMapper = Mappers.getMapper(UserMapper.class);
-        userService = new UserServiceImpl(userRepository, userMapper, currentUserService);
+        userService = new UserServiceImpl(
+                userRepository,
+                orderRepository,
+                wishlistRepository,
+                userAddressRepository,
+                userMapper,
+                currentUserService
+        );
     }
 
     @Test
-    void getCurrentUserProfileReturnsActiveUser() {
+    void getCurrentUserProfileReturnsActiveUserWithHeaderCounts() {
         UUID userId = UUID.randomUUID();
         User user = createUser(userId, Role.ROLE_CUSTOMER, true);
 
         when(currentUserService.getUserId()).thenReturn(userId);
         when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(orderRepository.countByCustomerId(userId)).thenReturn(4L);
+        when(wishlistRepository.countActiveByUserId(userId)).thenReturn(2L);
+        when(userAddressRepository.countByUserId(userId)).thenReturn(3);
 
         UserResponse response = userService.getCurrentUserProfile();
         assertEquals(userId, response.getId());
         assertEquals(Role.ROLE_CUSTOMER, response.getRole());
         assertTrue(response.isActive());
+        assertEquals(4L, response.getOrdersCount());
+        assertEquals(2L, response.getWishlistCount());
+        assertEquals(3L, response.getAddressesCount());
     }
 
     @Test

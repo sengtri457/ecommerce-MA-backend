@@ -26,6 +26,7 @@ public class CartItemResponse {
     private String size;
     private String imageUrl;
     private BigDecimal displayUnitPrice;
+    private BigDecimal originalPrice;
     private BigDecimal lineTotal;
     private int quantity;
     private int availableStock;
