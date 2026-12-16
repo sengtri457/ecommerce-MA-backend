@@ -388,6 +388,32 @@ Example `POST /api/v1/address` request (`AddressRequest`):
 |---|---|---|---|---|
 | `POST` | `/api/v1/promotions/validate` | — | `ValidatePromotionRequest` -> `200 OK` (`SuccessResponse<PromotionValidationResponse>`) | Implemented |
 
+### 2.23 Public Storefront CMS (`PublicStorefrontController`) — Public (`GET /api/v1/storefront/**`)
+
+| Method | Path | ID Type | Request / Response | Status |
+|---|---|---|---|---|
+| `GET` | `/api/v1/storefront/banners` | — | Active banners in schedule window -> `200 OK` (`SuccessResponse<List<BannerResponse>>`) | Implemented |
+| `GET` | `/api/v1/storefront/settings` | — | Public store metadata & KHR rate -> `200 OK` (`SuccessResponse<PublicStoreSettingsResponse>`) | Implemented |
+
+### 2.24 Admin Home Banners (`AdminBannerController`) — `ROLE_ADMIN` Only
+
+| Method | Path | ID Type | Request / Response | Status |
+|---|---|---|---|---|
+| `GET` | `/api/v1/admin/banners` | — | Ordered list -> `200 OK` (`SuccessResponse<List<BannerResponse>>`) | Implemented |
+| `GET` | `/api/v1/admin/banners/{bannerId}` | `UUID` | `200 OK` (`SuccessResponse<BannerResponse>`) | Implemented |
+| `POST` | `/api/v1/admin/banners` | — | JSON `BannerRequest` (`imageUrl`) -> `201 Created` (`SuccessResponse<BannerResponse>`) | Implemented |
+| `PUT` | `/api/v1/admin/banners/{bannerId}` | `UUID` | JSON `BannerRequest` (`imageUrl`) -> `200 OK` (`SuccessResponse<BannerResponse>`) | Implemented |
+| `PATCH` | `/api/v1/admin/banners/{bannerId}/status` | `UUID` | Query param `isActive` -> `204 No Content` | Implemented |
+| `PATCH` | `/api/v1/admin/banners/reorder` | — | `BannerReorderRequest` -> `204 No Content` | Implemented |
+| `DELETE` | `/api/v1/admin/banners/{bannerId}` | `UUID` | `204 No Content` | Implemented |
+
+### 2.25 Admin Store Settings (`AdminStoreSettingsController`) — `ROLE_ADMIN` Only
+
+| Method | Path | ID Type | Request / Response | Status |
+|---|---|---|---|---|
+| `GET` | `/api/v1/admin/settings` | — | `200 OK` (`SuccessResponse<AdminStoreSettingsResponse>`) | Implemented |
+| `PUT` | `/api/v1/admin/settings` | — | `UpdateStoreSettingsRequest` -> `200 OK` (`SuccessResponse<AdminStoreSettingsResponse>`) | Implemented |
+
 ---
 
 ## 3. Planned Endpoints (Not Yet Implemented)
@@ -397,5 +423,4 @@ Core commerce scope ends at **Checkout -> Bakong KHQR Payment -> Customer Refund
 | Module | Planned Paths / Scope | Target Backlog Issue | Status |
 |---|---|---|---|
 | **Courier & Delivery Tracking (Deferred)** | `/api/v1/courier/**`, `/api/v1/orders/{orderId}/tracking`, `/api/v1/admin/couriers/**` | `ECOM-011` (#22) – `ECOM-013` (#24) (Descoped) | Planned |
-| **Admin Store Settings (Optional)** | `/api/v1/admin/settings` | `ECOM-014` (#25) | Planned |
 | **API Keys & Webhooks (Deferred)** | `/api/v1/admin/api-keys/**`, `/api/v1/admin/webhooks/**` | `ECOM-015` (#26) (Descoped) | Planned |

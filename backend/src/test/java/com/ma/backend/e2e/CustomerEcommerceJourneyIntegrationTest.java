@@ -159,6 +159,8 @@ class CustomerEcommerceJourneyIntegrationTest {
 
     @AfterEach
     void tearDown() {
+        jdbcTemplate.execute("DROP TABLE IF EXISTS store_settings");
+        jdbcTemplate.execute("DROP TABLE IF EXISTS home_banners");
         jdbcTemplate.execute("DROP TABLE IF EXISTS refund_requests");
         jdbcTemplate.execute("DROP TABLE IF EXISTS payment_status_history");
         jdbcTemplate.execute("DROP TABLE IF EXISTS payment_transactions");

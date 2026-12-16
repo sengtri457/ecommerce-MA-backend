@@ -11,6 +11,7 @@ import com.ma.backend.modules.cart.repository.CartItemRepository;
 import com.ma.backend.modules.catalog.entity.Product;
 import com.ma.backend.modules.catalog.entity.ProductImage;
 import com.ma.backend.modules.catalog.entity.ProductVariant;
+import com.ma.backend.modules.cms.service.StoreSettingsService;
 import com.ma.backend.modules.inventory.dto.ReservationItemCommand;
 import com.ma.backend.modules.inventory.service.InventoryReservationService;
 import com.ma.backend.modules.order.dto.request.CheckoutPreviewRequest;
@@ -66,6 +67,7 @@ public class CheckoutServiceImpl implements CheckoutService {
     private final OrderStatusHistoryRepository orderStatusHistoryRepository;
     private final InventoryReservationService inventoryReservationService;
     private final PromotionService promotionService;
+    private final StoreSettingsService storeSettingsService;
     private final CurrentUserService currentUserService;
     private final PaymentExpiryProperties paymentExpiryProperties;
 
@@ -109,7 +111,7 @@ public class CheckoutServiceImpl implements CheckoutService {
                 .totalAmount(finalTotal)
                 .appliedPromoCode(appliedPromoCode)
                 .currency(DEFAULT_CURRENCY)
-                .exchangeRate(DEFAULT_EXCHANGE_RATE)
+                .exchangeRate(resolveExchangeRate())
                 .paymentMethod(DEFAULT_PAYMENT_METHOD)
                 .build();
     }
@@ -178,7 +180,7 @@ public class CheckoutServiceImpl implements CheckoutService {
         order.setDestinationLocation(address.getLocation());
         order.setPaymentMethod(DEFAULT_PAYMENT_METHOD);
         order.setPaymentCurrency(DEFAULT_CURRENCY);
-        order.setExchangeRate(DEFAULT_EXCHANGE_RATE);
+        order.setExchangeRate(resolveExchangeRate());
         order.setKhqrExpiresAt(expiresAt);
         order.setNotes(StringUtils.hasText(request.getNotes()) ? request.getNotes().trim() : null);
 
@@ -234,6 +236,13 @@ public class CheckoutServiceImpl implements CheckoutService {
         cartItemRepository.deleteAll(selectedItems);
 
         return toOrderResponse(savedOrder, appliedPromoCode);
+    }
+
+    private BigDecimal resolveExchangeRate() {
+        BigDecimal configured = storeSettingsService.getActiveExchangeRateKhr();
+        return (configured != null && configured.compareTo(BigDecimal.ZERO) > 0)
+                ? configured.setScale(2, RoundingMode.HALF_UP)
+                : DEFAULT_EXCHANGE_RATE;
     }
 
     private String resolveIdempotencyKey(String headerKey, String bodyKey) {

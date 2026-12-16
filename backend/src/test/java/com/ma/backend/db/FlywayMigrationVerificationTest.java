@@ -8,6 +8,8 @@ import com.ma.backend.modules.catalog.entity.Product;
 import com.ma.backend.modules.catalog.entity.ProductImage;
 import com.ma.backend.modules.catalog.entity.ProductVariant;
 import com.ma.backend.modules.catalog.entity.Subcategory;
+import com.ma.backend.modules.cms.entity.HomeBanner;
+import com.ma.backend.modules.cms.entity.StoreSettings;
 import com.ma.backend.modules.inventory.entity.InventoryReservation;
 import com.ma.backend.modules.order.entity.Order;
 import com.ma.backend.modules.order.entity.OrderItem;
@@ -80,7 +82,9 @@ class FlywayMigrationVerificationTest {
             Subcategory.class,
             Product.class,
             ProductImage.class,
-            ProductVariant.class
+            ProductVariant.class,
+            HomeBanner.class,
+            StoreSettings.class
     );
 
     @Test

@@ -1,3 +1,5 @@
+DROP TABLE IF EXISTS store_settings;
+DROP TABLE IF EXISTS home_banners;
 DROP TABLE IF EXISTS refund_requests;
 DROP TABLE IF EXISTS payment_status_history;
 DROP TABLE IF EXISTS payment_transactions;
@@ -300,3 +302,31 @@ CREATE TABLE promotion_usages (
     order_id UUID NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
     used_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE TABLE home_banners (
+    id UUID PRIMARY KEY,
+    title VARCHAR(255) NOT NULL,
+    subtitle TEXT,
+    image_url TEXT NOT NULL,
+    link_type VARCHAR(30),
+    link_target VARCHAR(255),
+    display_order INT NOT NULL DEFAULT 0,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    starts_at TIMESTAMP WITH TIME ZONE,
+    expires_at TIMESTAMP WITH TIME ZONE
+);
+
+CREATE TABLE store_settings (
+    id UUID PRIMARY KEY,
+    store_name VARCHAR(100) NOT NULL DEFAULT 'MA Atelier',
+    support_email VARCHAR(150) NOT NULL DEFAULT 'contact@ma-atelier.com',
+    support_phone VARCHAR(30) NOT NULL DEFAULT '+855 23 999 888',
+    currency VARCHAR(3) NOT NULL DEFAULT 'USD',
+    exchange_rate_khr DECIMAL(8, 2) NOT NULL DEFAULT 4100.00,
+    vat_number VARCHAR(50),
+    auto_assign_couriers BOOLEAN NOT NULL DEFAULT TRUE,
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+INSERT INTO store_settings (id, store_name, support_email, support_phone, currency, exchange_rate_khr, auto_assign_couriers)
+VALUES ('00000000-0000-0000-0000-000000000001', 'MA Atelier', 'contact@ma-atelier.com', '+855 23 999 888', 'USD', 4100.00, TRUE);

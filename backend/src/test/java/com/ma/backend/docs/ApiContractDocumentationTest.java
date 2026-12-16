@@ -6,6 +6,9 @@ import com.ma.backend.modules.catalog.controller.admin.AdminCatalogController;
 import com.ma.backend.modules.catalog.controller.admin.AdminProductController;
 import com.ma.backend.modules.catalog.controller.publicapi.PublicCatalogController;
 import com.ma.backend.modules.catalog.controller.publicapi.PublicTaxonomyController;
+import com.ma.backend.modules.cms.controller.AdminBannerController;
+import com.ma.backend.modules.cms.controller.AdminStoreSettingsController;
+import com.ma.backend.modules.cms.controller.PublicStorefrontController;
 import com.ma.backend.modules.order.controller.AdminDashboardController;
 import com.ma.backend.modules.order.controller.AdminOrderController;
 import com.ma.backend.modules.order.controller.CheckoutController;
@@ -68,7 +71,10 @@ class ApiContractDocumentationTest {
             CustomerReviewController.class,
             AdminReviewController.class,
             AdminPromotionController.class,
-            PromotionController.class
+            PromotionController.class,
+            PublicStorefrontController.class,
+            AdminBannerController.class,
+            AdminStoreSettingsController.class
     );
 
     private static final Pattern IMPLEMENTED_ROW_PATTERN = Pattern.compile(

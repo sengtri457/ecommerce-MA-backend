@@ -35,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -127,6 +128,8 @@ class StorefrontAndAdminJourneyIntegrationTest {
 
     @AfterEach
     void tearDown() {
+        jdbcTemplate.execute("DROP TABLE IF EXISTS store_settings");
+        jdbcTemplate.execute("DROP TABLE IF EXISTS home_banners");
         jdbcTemplate.execute("DROP TABLE IF EXISTS refund_requests");
         jdbcTemplate.execute("DROP TABLE IF EXISTS payment_status_history");
         jdbcTemplate.execute("DROP TABLE IF EXISTS payment_transactions");
@@ -413,6 +416,152 @@ class StorefrontAndAdminJourneyIntegrationTest {
                         ))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.payload.valid").value(true));
+    }
+
+    @Test
+    void cmsBannersAndStoreSettingsPropagateToPublicStorefrontAndCheckout() throws Exception {
+        UUID customerId = UUID.randomUUID();
+        UUID adminId = UUID.randomUUID();
+        String customerToken = "cms-customer";
+        String adminToken = "cms-admin";
+
+        stubJwt(customerToken, customerId, "cms-customer@example.com");
+        stubJwt(adminToken, adminId, "cms-admin@example.com");
+        insertUser(customerId, "cms-customer@example.com", "CMS Shopper", "ROLE_CUSTOMER");
+        insertUser(adminId, "cms-admin@example.com", "CMS Admin", "ROLE_ADMIN");
+
+        // Customer cannot mutate admin CMS banners or settings
+        String banner1Json = objectMapper.writeValueAsString(Map.of(
+                "title", "Autumn Collection",
+                "subtitle", "Cashmere & Wool",
+                "imageUrl", "https://cdn.example.com/banners/autumn.jpg",
+                "linkType", "CATEGORY",
+                "linkTarget", "coats",
+                "displayOrder", 1,
+                "isActive", true,
+                "startsAt", Instant.now().minusSeconds(300).toString(),
+                "expiresAt", Instant.now().plusSeconds(3600).toString()
+        ));
+
+        mockMvc.perform(post("/api/v1/admin/banners")
+                        .header("Authorization", "Bearer " + customerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(banner1Json))
+                .andExpect(status().isForbidden());
+
+        MvcResult b1Res = mockMvc.perform(post("/api/v1/admin/banners")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(banner1Json))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.payload.title").value("Autumn Collection"))
+                .andReturn();
+        String banner1Id = objectMapper.readTree(b1Res.getResponse().getContentAsString())
+                .get("payload").get("id").asString();
+
+        // Create an expired banner + another active banner; public endpoint returns only visible active ones
+        String expiredBannerJson = objectMapper.writeValueAsString(Map.of(
+                "title", "Expired Flash Sale",
+                "imageUrl", "https://cdn.example.com/banners/expired.jpg",
+                "displayOrder", 0,
+                "isActive", true,
+                "startsAt", Instant.now().minusSeconds(7200).toString(),
+                "expiresAt", Instant.now().minusSeconds(60).toString()
+        ));
+        mockMvc.perform(post("/api/v1/admin/banners")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(expiredBannerJson))
+                .andExpect(status().isCreated());
+
+        String banner2Json = objectMapper.writeValueAsString(Map.of(
+                "title", "New Arrivals",
+                "imageUrl", "https://cdn.example.com/banners/new.jpg",
+                "displayOrder", 0,
+                "isActive", true
+        ));
+        MvcResult b2Res = mockMvc.perform(post("/api/v1/admin/banners")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(banner2Json))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String banner2Id = objectMapper.readTree(b2Res.getResponse().getContentAsString())
+                .get("payload").get("id").asString();
+
+        // Reorder so banner1 comes first
+        mockMvc.perform(patch("/api/v1/admin/banners/reorder")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("orderedIds", java.util.List.of(banner1Id, banner2Id)))))
+                .andExpect(status().isNoContent());
+
+        // Public storefront endpoint works without Authorization header and omits expired banner
+        mockMvc.perform(get("/api/v1/storefront/banners"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.length()").value(2))
+                .andExpect(jsonPath("$.payload[0].title").value("Autumn Collection"))
+                .andExpect(jsonPath("$.payload[1].title").value("New Arrivals"));
+
+        // Admin updates store settings & exchange rate; public storefront & checkout preview reflect new KHR rate
+        mockMvc.perform(get("/api/v1/admin/settings")
+                        .header("Authorization", "Bearer " + customerToken))
+                .andExpect(status().isForbidden());
+
+        String settingsUpdate = objectMapper.writeValueAsString(Map.of(
+                "storeName", "MA Flagship Boutique",
+                "supportEmail", "concierge@ma-atelier.com",
+                "supportPhone", "+855 23 888 999",
+                "currency", "USD",
+                "exchangeRateKhr", new BigDecimal("4050.00"),
+                "vatNumber", "VAT-2026-001",
+                "autoAssignCouriers", true
+        ));
+        mockMvc.perform(put("/api/v1/admin/settings")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(settingsUpdate))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.storeName").value("MA Flagship Boutique"))
+                .andExpect(jsonPath("$.payload.exchangeRateKhr").value(4050.00));
+
+        mockMvc.perform(get("/api/v1/storefront/settings"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.storeName").value("MA Flagship Boutique"))
+                .andExpect(jsonPath("$.payload.exchangeRateKhr").value(4050.00));
+
+        MvcResult addrRes = mockMvc.perform(post("/api/v1/address")
+                        .header("Authorization", "Bearer " + customerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "label", "Work",
+                                "recipientName", "CMS Shopper",
+                                "phone", "+85512000222",
+                                "street", "Norodom Blvd",
+                                "city", "Phnom Penh",
+                                "country", "Cambodia",
+                                "isDefault", true
+                        ))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String addressId = objectMapper.readTree(addrRes.getResponse().getContentAsString())
+                .get("payload").get("id").asString();
+
+        mockMvc.perform(post("/api/v1/cart/items")
+                        .header("Authorization", "Bearer " + customerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "variantId", variantAId.toString(),
+                                "quantity", 1
+                        ))))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(post("/api/v1/checkout/preview")
+                        .header("Authorization", "Bearer " + customerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("shippingAddressId", addressId))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.exchangeRate").value(4050.00));
     }
 
     private void stubJwt(String tokenValue, UUID userId, String email) {

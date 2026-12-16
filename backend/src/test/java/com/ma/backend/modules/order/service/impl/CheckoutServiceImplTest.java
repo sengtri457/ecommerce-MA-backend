@@ -10,6 +10,7 @@ import com.ma.backend.modules.cart.repository.CartItemRepository;
 import com.ma.backend.modules.catalog.entity.Product;
 import com.ma.backend.modules.catalog.entity.ProductImage;
 import com.ma.backend.modules.catalog.entity.ProductVariant;
+import com.ma.backend.modules.cms.service.StoreSettingsService;
 import com.ma.backend.modules.inventory.service.InventoryReservationService;
 import com.ma.backend.modules.order.dto.request.CheckoutPreviewRequest;
 import com.ma.backend.modules.order.dto.request.PlaceOrderRequest;
@@ -77,6 +78,9 @@ class CheckoutServiceImplTest {
     private PromotionService promotionService;
 
     @Mock
+    private StoreSettingsService storeSettingsService;
+
+    @Mock
     private CurrentUserService currentUserService;
 
     private PaymentExpiryProperties paymentExpiryProperties;
@@ -93,6 +97,7 @@ class CheckoutServiceImplTest {
                 orderStatusHistoryRepository,
                 inventoryReservationService,
                 promotionService,
+                storeSettingsService,
                 currentUserService,
                 paymentExpiryProperties
         );
@@ -368,6 +373,29 @@ class CheckoutServiceImplTest {
         assertEquals(new BigDecimal("24.00"), response.getDiscountAmount());
         assertEquals(new BigDecimal("96.00"), response.getTotalAmount());
         verify(promotionService).redeemPromotionForOrder(userId, orderId, "save20", new BigDecimal("120.00"));
+    }
+
+    @Test
+    void previewCheckoutUsesConfiguredStoreExchangeRateKhr() {
+        UUID userId = UUID.randomUUID();
+        UUID addressId = UUID.randomUUID();
+        User user = activeUser(userId);
+        UserAddress address = validAddress(addressId, user);
+        Product product = activeProduct(10, new BigDecimal("50.00"));
+        ProductVariant variant = activeVariant(UUID.randomUUID(), product, "SKU-FX", 5, null);
+        CartItem selected = cartItem(user, variant, 1, true);
+
+        CheckoutPreviewRequest req = new CheckoutPreviewRequest();
+        req.setShippingAddressId(addressId);
+
+        when(currentUserService.getUserId()).thenReturn(userId);
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(userAddressRepository.findByIdAndUserId(addressId, userId)).thenReturn(Optional.of(address));
+        when(cartItemRepository.findByUserIdOrderByCreatedAtAsc(userId)).thenReturn(List.of(selected));
+        when(storeSettingsService.getActiveExchangeRateKhr()).thenReturn(new BigDecimal("4050.50"));
+
+        CheckoutPreviewResponse preview = checkoutService.previewCheckout(req);
+        assertEquals(new BigDecimal("4050.50"), preview.getExchangeRate());
     }
 
     private User activeUser(UUID id) {
