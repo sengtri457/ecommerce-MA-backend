@@ -27,6 +27,7 @@ public class CheckoutOrderResponse {
     private BigDecimal shippingFee;
     private BigDecimal discountAmount;
     private BigDecimal totalAmount;
+    private String appliedPromoCode;
     private ShippingAddressSnapshotResponse shippingAddress;
     private List<CheckoutItemSnapshotResponse> items;
     private String notes;

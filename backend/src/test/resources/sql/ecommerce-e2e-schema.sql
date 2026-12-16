@@ -1,6 +1,8 @@
 DROP TABLE IF EXISTS refund_requests;
 DROP TABLE IF EXISTS payment_status_history;
 DROP TABLE IF EXISTS payment_transactions;
+DROP TABLE IF EXISTS promotion_usages;
+DROP TABLE IF EXISTS promotions;
 DROP TABLE IF EXISTS inventory_reservations;
 DROP TABLE IF EXISTS order_status_history;
 DROP TABLE IF EXISTS order_items;
@@ -274,4 +276,27 @@ CREATE TABLE product_reviews (
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT uq_product_reviews_product_user UNIQUE (product_id, user_id)
+);
+
+CREATE TABLE promotions (
+    id UUID PRIMARY KEY,
+    code VARCHAR(50) UNIQUE NOT NULL,
+    discount_type VARCHAR(20) NOT NULL,
+    discount_value DECIMAL(10, 2) NOT NULL,
+    min_order_amount DECIMAL(10, 2) NOT NULL DEFAULT 0.00,
+    max_discount_amount DECIMAL(10, 2),
+    max_usage INT,
+    max_usage_per_user INT NOT NULL DEFAULT 1,
+    times_used INT NOT NULL DEFAULT 0,
+    starts_at TIMESTAMP WITH TIME ZONE,
+    expires_at TIMESTAMP WITH TIME ZONE,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+CREATE TABLE promotion_usages (
+    id UUID PRIMARY KEY,
+    promotion_id UUID NOT NULL REFERENCES promotions(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    order_id UUID NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+    used_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
 );

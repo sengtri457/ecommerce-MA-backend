@@ -15,6 +15,8 @@ import com.ma.backend.modules.order.entity.OrderStatusHistory;
 import com.ma.backend.modules.payment.entity.PaymentStatusHistory;
 import com.ma.backend.modules.payment.entity.PaymentTransaction;
 import com.ma.backend.modules.payment.entity.RefundRequest;
+import com.ma.backend.modules.promotion.entity.Promotion;
+import com.ma.backend.modules.promotion.entity.PromotionUsage;
 import com.ma.backend.modules.review.entity.ProductReview;
 import com.ma.backend.modules.user.entity.User;
 import com.ma.backend.modules.wishlist.entity.WishlistItem;
@@ -69,6 +71,8 @@ class FlywayMigrationVerificationTest {
             PaymentTransaction.class,
             PaymentStatusHistory.class,
             RefundRequest.class,
+            Promotion.class,
+            PromotionUsage.class,
             WishlistItem.class,
             ProductReview.class,
             Department.class,

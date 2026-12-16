@@ -130,6 +130,8 @@ class StorefrontAndAdminJourneyIntegrationTest {
         jdbcTemplate.execute("DROP TABLE IF EXISTS refund_requests");
         jdbcTemplate.execute("DROP TABLE IF EXISTS payment_status_history");
         jdbcTemplate.execute("DROP TABLE IF EXISTS payment_transactions");
+        jdbcTemplate.execute("DROP TABLE IF EXISTS promotion_usages");
+        jdbcTemplate.execute("DROP TABLE IF EXISTS promotions");
         jdbcTemplate.execute("DROP TABLE IF EXISTS inventory_reservations");
         jdbcTemplate.execute("DROP TABLE IF EXISTS order_status_history");
         jdbcTemplate.execute("DROP TABLE IF EXISTS order_items");
@@ -280,6 +282,137 @@ class StorefrontAndAdminJourneyIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.payload.reviewCount").value(0))
                 .andExpect(jsonPath("$.payload.averageRating").value(0.0));
+    }
+
+    @Test
+    void adminPromotionValidateCheckoutRedeemCancelReleaseAndReapplyFlow() throws Exception {
+        UUID customerId = UUID.randomUUID();
+        UUID adminId = UUID.randomUUID();
+        String customerToken = "promo-customer";
+        String adminToken = "promo-admin";
+
+        stubJwt(customerToken, customerId, "shopper@example.com");
+        stubJwt(adminToken, adminId, "admin2@example.com");
+        insertUser(customerId, "shopper@example.com", "Sophea Buyer", "ROLE_CUSTOMER");
+        insertUser(adminId, "admin2@example.com", "Admin User", "ROLE_ADMIN");
+
+        // Non-admin blocked from creating promotion
+        String createPromoJson = objectMapper.writeValueAsString(Map.of(
+                "code", "VIP20",
+                "discountType", "PERCENTAGE",
+                "discountValue", new BigDecimal("20.00"),
+                "minOrderAmount", new BigDecimal("50.00"),
+                "maxDiscountAmount", new BigDecimal("30.00"),
+                "maxUsage", 5,
+                "maxUsagePerUser", 1,
+                "isActive", true
+        ));
+        mockMvc.perform(post("/api/v1/admin/promotions")
+                        .header("Authorization", "Bearer " + customerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createPromoJson))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(post("/api/v1/admin/promotions")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createPromoJson))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.payload.code").value("VIP20"));
+
+        // Customer adds shipping address + item ($120 -> 20% = $24 <= $30 cap)
+        String addressJson = objectMapper.writeValueAsString(Map.of(
+                "label", "Home",
+                "recipientName", "Sophea Buyer",
+                "phone", "+85512000111",
+                "street", "House 5, St 310",
+                "city", "Phnom Penh",
+                "country", "Cambodia",
+                "isDefault", true
+        ));
+        MvcResult addrRes = mockMvc.perform(post("/api/v1/address")
+                        .header("Authorization", "Bearer " + customerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(addressJson))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String addressId = objectMapper.readTree(addrRes.getResponse().getContentAsString())
+                .get("payload").get("id").asString();
+
+        mockMvc.perform(post("/api/v1/cart/items")
+                        .header("Authorization", "Bearer " + customerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "variantId", variantAId.toString(),
+                                "quantity", 1
+                        ))))
+                .andExpect(status().isCreated());
+
+        // Validate promo endpoint
+        mockMvc.perform(post("/api/v1/promotions/validate")
+                        .header("Authorization", "Bearer " + customerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("code", "vip20"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.valid").value(true))
+                .andExpect(jsonPath("$.payload.discountAmount").value(24.00));
+
+        // Checkout preview applies $24 discount
+        mockMvc.perform(post("/api/v1/checkout/preview")
+                        .header("Authorization", "Bearer " + customerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "shippingAddressId", addressId,
+                                "promoCode", "vip20"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.appliedPromoCode").value("VIP20"))
+                .andExpect(jsonPath("$.payload.discountAmount").value(24.00))
+                .andExpect(jsonPath("$.payload.totalAmount").value(96.00));
+
+        // Place order consumes per-user quota (1)
+        MvcResult orderRes = mockMvc.perform(post("/api/v1/checkout/place-order")
+                        .header("Authorization", "Bearer " + customerToken)
+                        .header("Idempotency-Key", "promo-order-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "shippingAddressId", addressId,
+                                "promoCode", "VIP20"
+                        ))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.payload.appliedPromoCode").value("VIP20"))
+                .andExpect(jsonPath("$.payload.discountAmount").value(24.00))
+                .andExpect(jsonPath("$.payload.totalAmount").value(96.00))
+                .andReturn();
+        String orderId = objectMapper.readTree(orderRes.getResponse().getContentAsString())
+                .get("payload").get("orderId").asString();
+
+        // Second validate now blocked due to maxUsagePerUser=1
+        mockMvc.perform(post("/api/v1/promotions/validate")
+                        .header("Authorization", "Bearer " + customerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "code", "VIP20",
+                                "subtotal", new BigDecimal("120.00")
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.valid").value(false));
+
+        // Cancel unpaid order releases coupon usage so customer can validate & reuse it
+        mockMvc.perform(post("/api/v1/orders/" + orderId + "/cancel")
+                        .header("Authorization", "Bearer " + customerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.status").value("CANCELLED"));
+
+        mockMvc.perform(post("/api/v1/promotions/validate")
+                        .header("Authorization", "Bearer " + customerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "code", "VIP20",
+                                "subtotal", new BigDecimal("120.00")
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.valid").value(true));
     }
 
     private void stubJwt(String tokenValue, UUID userId, String email) {

@@ -371,6 +371,23 @@ Example `POST /api/v1/address` request (`AddressRequest`):
 | `GET` | `/api/v1/admin/reviews` | — | `AdminReviewFilterRequest` + `Pageable` -> `200 OK` (`PaginationResponse<List<ReviewResponse>>`) | Implemented |
 | `DELETE` | `/api/v1/admin/reviews/{reviewId}` | `UUID` | Moderation delete + rating sync -> `204 No Content` | Implemented |
 
+### 2.21 Admin Promotions (`AdminPromotionController`) — `ROLE_ADMIN` Only
+
+| Method | Path | ID Type | Request / Response | Status |
+|---|---|---|---|---|
+| `GET` | `/api/v1/admin/promotions` | — | `AdminPromotionFilterRequest` + `Pageable` -> `200 OK` (`PaginationResponse<List<PromotionResponse>>`) | Implemented |
+| `GET` | `/api/v1/admin/promotions/{promotionId}` | `UUID` | `200 OK` (`SuccessResponse<PromotionResponse>`) | Implemented |
+| `POST` | `/api/v1/admin/promotions` | — | `PromotionRequest` -> `201 Created` (`SuccessResponse<PromotionResponse>`) | Implemented |
+| `PUT` | `/api/v1/admin/promotions/{promotionId}` | `UUID` | `PromotionRequest` -> `200 OK` (`SuccessResponse<PromotionResponse>`) | Implemented |
+| `PATCH` | `/api/v1/admin/promotions/{promotionId}/status` | `UUID` | Query param `isActive` -> `204 No Content` | Implemented |
+| `DELETE` | `/api/v1/admin/promotions/{promotionId}` | `UUID` | `204 No Content` (`409` if already used) | Implemented |
+
+### 2.22 Storefront Promotions (`PromotionController`) — Authenticated Active User (UUID Principal)
+
+| Method | Path | ID Type | Request / Response | Status |
+|---|---|---|---|---|
+| `POST` | `/api/v1/promotions/validate` | — | `ValidatePromotionRequest` -> `200 OK` (`SuccessResponse<PromotionValidationResponse>`) | Implemented |
+
 ---
 
 ## 3. Planned Endpoints (Not Yet Implemented)

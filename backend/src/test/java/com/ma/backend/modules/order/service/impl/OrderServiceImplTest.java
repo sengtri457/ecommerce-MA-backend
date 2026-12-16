@@ -24,6 +24,7 @@ import com.ma.backend.modules.payment.enums.PaymentStatus;
 import com.ma.backend.modules.payment.repository.PaymentStatusHistoryRepository;
 import com.ma.backend.modules.payment.repository.PaymentTransactionRepository;
 import com.ma.backend.modules.payment.service.RefundService;
+import com.ma.backend.modules.promotion.service.PromotionService;
 import com.ma.backend.modules.user.entity.User;
 import com.ma.backend.modules.user.enums.Role;
 import com.ma.backend.modules.user.repository.UserRepository;
@@ -82,6 +83,9 @@ class OrderServiceImplTest {
     @Mock
     private RefundService refundService;
 
+    @Mock
+    private PromotionService promotionService;
+
     private OrderServiceImpl orderService;
 
     @BeforeEach
@@ -95,7 +99,8 @@ class OrderServiceImplTest {
                 inventoryReservationService,
                 new OrderStatusTransitionPolicy(),
                 currentUserService,
-                refundService
+                refundService,
+                promotionService
         );
     }
 
@@ -269,6 +274,17 @@ class OrderServiceImplTest {
         assertEquals(OrderStatus.CANCELLED, expired.getStatus());
         verify(inventoryReservationService).expireByOrderId(pendingOrderId, "Payment expired");
         verify(orderStatusHistoryRepository).save(any(OrderStatusHistory.class));
+
+        UUID promoOrderId = UUID.randomUUID();
+        Order promoPendingOrder = sampleOrder(promoOrderId, customer, OrderStatus.PAYMENT_PENDING);
+        promoPendingOrder.setPromotionId(UUID.randomUUID());
+        when(orderRepository.findByIdForUpdate(promoOrderId)).thenReturn(Optional.of(promoPendingOrder));
+        when(inventoryReservationService.getReservationsByOrderId(promoOrderId)).thenReturn(List.of());
+        when(orderStatusHistoryRepository.findByOrderIdOrderByChangedAtDesc(promoOrderId)).thenReturn(List.of());
+
+        OrderDetailResponse expiredPromo = orderService.expireUnpaidOrder(promoOrderId, "Payment expired");
+        assertEquals(OrderStatus.CANCELLED, expiredPromo.getStatus());
+        verify(promotionService).releaseUsageForOrder(promoOrderId);
     }
 
     @Test

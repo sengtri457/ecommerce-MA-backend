@@ -27,6 +27,8 @@ import com.ma.backend.modules.order.repository.OrderRepository;
 import com.ma.backend.modules.order.repository.OrderStatusHistoryRepository;
 import com.ma.backend.modules.order.service.CheckoutService;
 import com.ma.backend.modules.payment.config.PaymentExpiryProperties;
+import com.ma.backend.modules.promotion.dto.AppliedPromotionResult;
+import com.ma.backend.modules.promotion.service.PromotionService;
 import com.ma.backend.modules.user.entity.User;
 import com.ma.backend.modules.user.repository.UserRepository;
 import com.ma.backend.security.service.CurrentUserService;
@@ -63,6 +65,7 @@ public class CheckoutServiceImpl implements CheckoutService {
     private final OrderRepository orderRepository;
     private final OrderStatusHistoryRepository orderStatusHistoryRepository;
     private final InventoryReservationService inventoryReservationService;
+    private final PromotionService promotionService;
     private final CurrentUserService currentUserService;
     private final PaymentExpiryProperties paymentExpiryProperties;
 
@@ -72,7 +75,6 @@ public class CheckoutServiceImpl implements CheckoutService {
         if (request == null || request.getShippingAddressId() == null) {
             throw new BadRequestException("Shipping address ID is required.");
         }
-        validatePromoCodeNotUnsupported(request.getPromoCode());
 
         UUID userId = currentUserService.getUserId();
         User user = userRepository.findById(userId)
@@ -83,14 +85,29 @@ public class CheckoutServiceImpl implements CheckoutService {
         List<CartItem> selectedItems = loadSelectedCartItems(userId);
         CalculatedCheckout calculated = calculateCheckout(selectedItems);
 
+        String appliedPromoCode = null;
+        BigDecimal discountAmount = calculated.discountAmount();
+        if (StringUtils.hasText(request.getPromoCode())) {
+            AppliedPromotionResult applied = promotionService.previewPromotionForCheckout(
+                    userId, request.getPromoCode(), calculated.subtotal()
+            );
+            appliedPromoCode = applied.code();
+            discountAmount = applied.discountAmount();
+        }
+        BigDecimal finalTotal = calculated.subtotal()
+                .add(calculated.shippingFee())
+                .subtract(discountAmount)
+                .setScale(2, RoundingMode.HALF_UP);
+
         return CheckoutPreviewResponse.builder()
                 .items(calculated.itemSnapshots())
                 .shippingAddress(toAddressSnapshot(address))
                 .totalQuantity(calculated.totalQuantity())
                 .subtotal(calculated.subtotal())
                 .shippingFee(calculated.shippingFee())
-                .discountAmount(calculated.discountAmount())
-                .totalAmount(calculated.totalAmount())
+                .discountAmount(discountAmount)
+                .totalAmount(finalTotal)
+                .appliedPromoCode(appliedPromoCode)
                 .currency(DEFAULT_CURRENCY)
                 .exchangeRate(DEFAULT_EXCHANGE_RATE)
                 .paymentMethod(DEFAULT_PAYMENT_METHOD)
@@ -103,7 +120,6 @@ public class CheckoutServiceImpl implements CheckoutService {
         if (request == null || request.getShippingAddressId() == null) {
             throw new BadRequestException("Shipping address ID is required.");
         }
-        validatePromoCodeNotUnsupported(request.getPromoCode());
 
         String idempotencyKey = resolveIdempotencyKey(headerIdempotencyKey, request.getIdempotencyKey());
         UUID userId = currentUserService.getUserId();
@@ -115,12 +131,29 @@ public class CheckoutServiceImpl implements CheckoutService {
 
         Optional<Order> existingOrder = orderRepository.findByCustomerIdAndIdempotencyKey(userId, idempotencyKey);
         if (existingOrder.isPresent()) {
-            return toOrderResponse(existingOrder.get());
+            Order existing = existingOrder.get();
+            String existingPromoCode = existing.getPromotionId() != null
+                    ? promotionService.resolveCodeById(existing.getPromotionId())
+                    : null;
+            return toOrderResponse(existing, existingPromoCode);
         }
 
         UserAddress address = loadOwnedValidAddress(request.getShippingAddressId(), userId);
         List<CartItem> selectedItems = loadSelectedCartItems(userId);
         CalculatedCheckout calculated = calculateCheckout(selectedItems);
+
+        AppliedPromotionResult previewedPromo = null;
+        BigDecimal discountAmount = calculated.discountAmount();
+        if (StringUtils.hasText(request.getPromoCode())) {
+            previewedPromo = promotionService.previewPromotionForCheckout(
+                    userId, request.getPromoCode(), calculated.subtotal()
+            );
+            discountAmount = previewedPromo.discountAmount();
+        }
+        BigDecimal finalTotal = calculated.subtotal()
+                .add(calculated.shippingFee())
+                .subtract(discountAmount)
+                .setScale(2, RoundingMode.HALF_UP);
 
         Instant now = Instant.now();
         Duration expiryTtl = paymentExpiryProperties.ttlDuration();
@@ -131,10 +164,11 @@ public class CheckoutServiceImpl implements CheckoutService {
         order.setIdempotencyKey(idempotencyKey);
         order.setCustomer(customer);
         order.setStatus(OrderStatus.PAYMENT_PENDING);
+        order.setPromotionId(previewedPromo != null ? previewedPromo.promotionId() : null);
         order.setSubtotal(calculated.subtotal());
         order.setShippingFee(calculated.shippingFee());
-        order.setDiscountAmount(calculated.discountAmount());
-        order.setTotalAmount(calculated.totalAmount());
+        order.setDiscountAmount(discountAmount);
+        order.setTotalAmount(finalTotal);
         order.setShippingAddressId(address.getId());
         order.setRecipientName(address.getRecipientName().trim());
         order.setRecipientPhone(address.getPhone().trim());
@@ -189,15 +223,17 @@ public class CheckoutServiceImpl implements CheckoutService {
                 expiryTtl
         );
 
+        String appliedPromoCode = null;
+        if (previewedPromo != null) {
+            AppliedPromotionResult redeemed = promotionService.redeemPromotionForOrder(
+                    userId, savedOrder.getId(), request.getPromoCode(), calculated.subtotal()
+            );
+            appliedPromoCode = redeemed.code();
+        }
+
         cartItemRepository.deleteAll(selectedItems);
 
-        return toOrderResponse(savedOrder);
-    }
-
-    private void validatePromoCodeNotUnsupported(String promoCode) {
-        if (StringUtils.hasText(promoCode)) {
-            throw new BadRequestException("Promotion codes are not yet supported.");
-        }
+        return toOrderResponse(savedOrder, appliedPromoCode);
     }
 
     private String resolveIdempotencyKey(String headerKey, String bodyKey) {
@@ -324,7 +360,7 @@ public class CheckoutServiceImpl implements CheckoutService {
                 .build();
     }
 
-    private CheckoutOrderResponse toOrderResponse(Order order) {
+    private CheckoutOrderResponse toOrderResponse(Order order, String appliedPromoCode) {
         List<CheckoutItemSnapshotResponse> itemResponses = order.getItems().stream()
                 .map(item -> CheckoutItemSnapshotResponse.builder()
                         .variantId(item.getVariant().getId())
@@ -364,6 +400,7 @@ public class CheckoutServiceImpl implements CheckoutService {
                 .shippingFee(order.getShippingFee())
                 .discountAmount(order.getDiscountAmount())
                 .totalAmount(order.getTotalAmount())
+                .appliedPromoCode(appliedPromoCode)
                 .shippingAddress(addressSnapshot)
                 .items(itemResponses)
                 .notes(order.getNotes())

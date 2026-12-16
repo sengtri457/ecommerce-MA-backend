@@ -162,6 +162,8 @@ class CustomerEcommerceJourneyIntegrationTest {
         jdbcTemplate.execute("DROP TABLE IF EXISTS refund_requests");
         jdbcTemplate.execute("DROP TABLE IF EXISTS payment_status_history");
         jdbcTemplate.execute("DROP TABLE IF EXISTS payment_transactions");
+        jdbcTemplate.execute("DROP TABLE IF EXISTS promotion_usages");
+        jdbcTemplate.execute("DROP TABLE IF EXISTS promotions");
         jdbcTemplate.execute("DROP TABLE IF EXISTS inventory_reservations");
         jdbcTemplate.execute("DROP TABLE IF EXISTS order_status_history");
         jdbcTemplate.execute("DROP TABLE IF EXISTS order_items");
