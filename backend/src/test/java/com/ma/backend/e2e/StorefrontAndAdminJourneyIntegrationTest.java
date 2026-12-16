@@ -186,7 +186,24 @@ class StorefrontAndAdminJourneyIntegrationTest {
                         .header("Authorization", "Bearer " + buyerToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalElements").value(1))
-                .andExpect(jsonPath("$.payload[0].title").value("Cashmere Coat"));
+                .andExpect(jsonPath("$.payload[0].title").value("Cashmere Coat"))
+                .andExpect(jsonPath("$.payload[0].variants[0].id").value(variantAId.toString()))
+                .andExpect(jsonPath("$.payload[0].variants[0].size").value("M"));
+
+        // Verify live profile counts while wishlist=1, orders=0, addresses=0
+        mockMvc.perform(get("/api/v1/users/me")
+                        .header("Authorization", "Bearer " + buyerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.wishlistCount").value(1))
+                .andExpect(jsonPath("$.payload.ordersCount").value(0))
+                .andExpect(jsonPath("$.payload.addressesCount").value(0));
+
+        // Verify review eligibility status before purchasing
+        mockMvc.perform(get("/api/v1/products/" + productAId + "/reviews/me")
+                        .header("Authorization", "Bearer " + nonBuyerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.eligibleToReview").value(false))
+                .andExpect(jsonPath("$.payload.hasReviewed").value(false));
 
         mockMvc.perform(delete("/api/v1/wishlist/" + productAId)
                         .header("Authorization", "Bearer " + buyerToken))
@@ -220,6 +237,12 @@ class StorefrontAndAdminJourneyIntegrationTest {
         // 3. PAID order grants review permission; duplicate triggers 409 Conflict
         insertOrderWithItem(buyerId, "MA-PAID-1", "PAID", new BigDecimal("120.00"), Instant.now());
 
+        mockMvc.perform(get("/api/v1/products/" + productAId + "/reviews/me")
+                        .header("Authorization", "Bearer " + buyerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.eligibleToReview").value(true))
+                .andExpect(jsonPath("$.payload.hasReviewed").value(false));
+
         MvcResult reviewResult = mockMvc.perform(post("/api/v1/products/" + productAId + "/reviews")
                         .header("Authorization", "Bearer " + buyerToken)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -228,6 +251,13 @@ class StorefrontAndAdminJourneyIntegrationTest {
                 .andExpect(jsonPath("$.payload.verifiedPurchase").value(true))
                 .andExpect(jsonPath("$.payload.rating").value(4.5))
                 .andReturn();
+
+        mockMvc.perform(get("/api/v1/products/" + productAId + "/reviews/me")
+                        .header("Authorization", "Bearer " + buyerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.eligibleToReview").value(true))
+                .andExpect(jsonPath("$.payload.hasReviewed").value(true))
+                .andExpect(jsonPath("$.payload.review.rating").value(4.5));
 
         JsonNode createdReview = objectMapper.readTree(reviewResult.getResponse().getContentAsString()).get("payload");
         String reviewId = createdReview.get("id").asString();
@@ -349,7 +379,23 @@ class StorefrontAndAdminJourneyIntegrationTest {
                                 "variantId", variantAId.toString(),
                                 "quantity", 1
                         ))))
-                .andExpect(status().isCreated());
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.payload.items[0].originalPrice").value(150.00));
+
+        // Select-all toggles cart selection atomically
+        mockMvc.perform(patch("/api/v1/cart/select-all")
+                        .param("selected", "false")
+                        .header("Authorization", "Bearer " + customerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.selectedQuantity").value(0))
+                .andExpect(jsonPath("$.payload.estimatedSubtotal").value(0.00));
+
+        mockMvc.perform(patch("/api/v1/cart/select-all")
+                        .param("selected", "true")
+                        .header("Authorization", "Bearer " + customerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.selectedQuantity").value(1))
+                .andExpect(jsonPath("$.payload.estimatedSubtotal").value(120.00));
 
         // Validate promo endpoint
         mockMvc.perform(post("/api/v1/promotions/validate")
@@ -554,7 +600,23 @@ class StorefrontAndAdminJourneyIntegrationTest {
                                 "variantId", variantAId.toString(),
                                 "quantity", 1
                         ))))
-                .andExpect(status().isCreated());
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.payload.items[0].originalPrice").value(150.00));
+
+        // Select-all toggles cart selection atomically
+        mockMvc.perform(patch("/api/v1/cart/select-all")
+                        .param("selected", "false")
+                        .header("Authorization", "Bearer " + customerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.selectedQuantity").value(0))
+                .andExpect(jsonPath("$.payload.estimatedSubtotal").value(0.00));
+
+        mockMvc.perform(patch("/api/v1/cart/select-all")
+                        .param("selected", "true")
+                        .header("Authorization", "Bearer " + customerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.selectedQuantity").value(1))
+                .andExpect(jsonPath("$.payload.estimatedSubtotal").value(120.00));
 
         mockMvc.perform(post("/api/v1/checkout/preview")
                         .header("Authorization", "Bearer " + customerToken)

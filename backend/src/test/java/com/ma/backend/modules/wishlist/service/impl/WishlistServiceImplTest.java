@@ -77,6 +77,9 @@ class WishlistServiceImplTest {
         assertEquals(101, first.getProductId());
         assertEquals("https://cdn.example.com/coat.webp", first.getPrimaryImageUrl());
         assertTrue(first.isInStock());
+        assertEquals(1, first.getVariants().size());
+        assertEquals("M", first.getVariants().getFirst().size());
+        assertEquals("Noir", first.getVariants().getFirst().colorName());
 
         when(wishlistRepository.findByIdUserIdAndIdProductId(userId, 101)).thenReturn(Optional.of(saved));
         WishlistItemResponse second = service.addToWishlist(101);
@@ -146,9 +149,21 @@ class WishlistServiceImplTest {
 
         ProductVariant variant = new ProductVariant();
         variant.setId(UUID.randomUUID());
+        variant.setSku("COAT-M");
+        variant.setColorName("Noir");
+        variant.setColorHex("#111111");
+        variant.setSize("M");
         variant.setStockQuantity(4);
         variant.setIsActive(true);
-        p.setVariants(List.of(variant));
+
+        ProductVariant deletedVariant = new ProductVariant();
+        deletedVariant.setId(UUID.randomUUID());
+        deletedVariant.setSku("COAT-OLD");
+        deletedVariant.setSize("L");
+        deletedVariant.setStockQuantity(9);
+        deletedVariant.setIsActive(false);
+
+        p.setVariants(List.of(variant, deletedVariant));
         return p;
     }
 }

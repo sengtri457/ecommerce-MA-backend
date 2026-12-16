@@ -9,5 +9,8 @@ import org.mapstruct.Mapping;
 public interface UserMapper {
 
     @Mapping(source = "active", target = "active")
+    @Mapping(target = "ordersCount", ignore = true)
+    @Mapping(target = "wishlistCount", ignore = true)
+    @Mapping(target = "addressesCount", ignore = true)
     UserResponse toResponse(User user);
 }

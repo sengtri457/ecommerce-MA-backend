@@ -12,6 +12,7 @@ import com.ma.backend.modules.order.repository.OrderItemRepository;
 import com.ma.backend.modules.review.dto.request.AdminReviewFilterRequest;
 import com.ma.backend.modules.review.dto.request.CreateReviewRequest;
 import com.ma.backend.modules.review.dto.request.UpdateReviewRequest;
+import com.ma.backend.modules.review.dto.response.CustomerProductReviewStatusResponse;
 import com.ma.backend.modules.review.dto.response.ProductRatingSummaryResponse;
 import com.ma.backend.modules.review.dto.response.ReviewResponse;
 import com.ma.backend.modules.review.entity.ProductReview;
@@ -100,6 +101,29 @@ public class ReviewServiceImpl implements ReviewService {
                 .averageRating(averageRating)
                 .reviewCount(count)
                 .ratingDistribution(distribution)
+                .build();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public CustomerProductReviewStatusResponse getMyProductReviewStatus(Integer productId) {
+        User customer = loadActiveCurrentUser();
+        loadActiveProduct(productId);
+
+        boolean eligibleToReview = orderItemRepository.existsPurchasedProductByCustomerAndOrderStatuses(
+                customer.getId(),
+                productId,
+                ELIGIBLE_REVIEW_ORDER_STATUSES
+        );
+        ReviewResponse existingReview = productReviewRepository.findByProductIdAndUserId(productId, customer.getId())
+                .map(review -> toResponse(review, eligibleToReview))
+                .orElse(null);
+
+        return CustomerProductReviewStatusResponse.builder()
+                .productId(productId)
+                .eligibleToReview(eligibleToReview)
+                .hasReviewed(existingReview != null)
+                .review(existingReview)
                 .build();
     }
 

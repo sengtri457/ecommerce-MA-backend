@@ -22,6 +22,9 @@ public class UserResponse {
     private String tier;
     private Role role;
     private boolean active;
+    private Long ordersCount;
+    private Long wishlistCount;
+    private Long addressesCount;
     private Instant createdAt;
     private Instant updatedAt;
 }

@@ -18,6 +18,8 @@ public interface ProductReviewRepository extends JpaRepository<ProductReview, UU
 
     Optional<ProductReview> findByIdAndProductId(UUID id, Integer productId);
 
+    Optional<ProductReview> findByProductIdAndUserId(Integer productId, UUID userId);
+
     boolean existsByProductIdAndUserId(Integer productId, UUID userId);
 
     long countByProductId(Integer productId);

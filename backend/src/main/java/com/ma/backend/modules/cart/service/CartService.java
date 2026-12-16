@@ -14,6 +14,8 @@ public interface CartService {
 
     CartResponse updateItem(UUID cartItemId, UpdateCartItemRequest request);
 
+    CartResponse selectAllItems(boolean selected);
+
     CartResponse removeItem(UUID cartItemId);
 
     void clearCart();

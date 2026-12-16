@@ -230,12 +230,43 @@ class CartServiceImplTest {
         verify(userRepository).findByIdForUpdate(userId);
         verify(cartItemRepository).deleteByUserId(userId);
 
-        for (String methodName : List.of("addItem", "clearCart")) {
+        for (String methodName : List.of("addItem", "selectAllItems", "clearCart")) {
             Method method = findMethod(methodName);
             Transactional tx = method.getAnnotation(Transactional.class);
             assertNotNull(tx);
             assertFalse(tx.readOnly());
         }
+    }
+
+    @Test
+    void selectAllItemsUpdatesAllCartItemsAndReturnsOriginalPrice() {
+        UUID userId = UUID.randomUUID();
+        User user = activeUser(userId);
+        Product product = activeProduct(10, new BigDecimal("100.00"));
+        product.setOriginalPrice(new BigDecimal("140.00"));
+        ProductVariant variant = activeVariant(UUID.randomUUID(), product, 5, null);
+
+        CartItem item = new CartItem();
+        item.setId(UUID.randomUUID());
+        item.setUser(user);
+        item.setVariant(variant);
+        item.setQuantity(2);
+        item.setSelected(true);
+
+        when(currentUserService.getUserId()).thenReturn(userId);
+        when(userRepository.findByIdForUpdate(userId)).thenReturn(Optional.of(user));
+        when(cartItemRepository.findByUserIdOrderByCreatedAtAsc(userId)).thenReturn(List.of(item));
+
+        CartResponse unselected = cartService.selectAllItems(false);
+        assertFalse(item.isSelected());
+        assertEquals(0, unselected.getSelectedQuantity());
+        assertEquals(new BigDecimal("0.00"), unselected.getEstimatedSubtotal());
+        assertEquals(new BigDecimal("140.00"), unselected.getItems().getFirst().getOriginalPrice());
+
+        CartResponse reselected = cartService.selectAllItems(true);
+        assertTrue(item.isSelected());
+        assertEquals(2, reselected.getSelectedQuantity());
+        assertEquals(new BigDecimal("200.00"), reselected.getEstimatedSubtotal());
     }
 
     private Method findMethod(String name) {

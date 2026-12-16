@@ -144,7 +144,7 @@ Example `GET /api/v1/catalog/products/{id}` (`200 OK`):
 
 | Method | Path | Request Body | Success Response | Status |
 |---|---|---|---|---|
-| `GET` | `/api/v1/users/me` | — | `200 OK` (`SuccessResponse<UserResponse>`) | Implemented |
+| `GET` | `/api/v1/users/me` | — | `200 OK` (`SuccessResponse<UserResponse>` including `ordersCount`, `wishlistCount`, `addressesCount`) | Implemented |
 | `PUT` | `/api/v1/users/me` | `UserProfileUpdateRequest` (`fullName`, `phoneNumber`, `avatarUrl`) | `200 OK` (`SuccessResponse<UserResponse>`) | Implemented |
 
 Example `PUT /api/v1/users/me` request & `200 OK` response:
@@ -170,6 +170,9 @@ Example `PUT /api/v1/users/me` request & `200 OK` response:
     "tier": "Member",
     "role": "ROLE_CUSTOMER",
     "active": true,
+    "ordersCount": 2,
+    "wishlistCount": 3,
+    "addressesCount": 1,
     "createdAt": "2026-12-13T10:00:00Z",
     "updatedAt": "2026-12-13T15:00:00Z"
   }
@@ -263,6 +266,7 @@ Example `POST /api/v1/address` request (`AddressRequest`):
 | `GET` | `/api/v1/cart` | — | `200 OK` (`SuccessResponse<CartResponse>`) | Implemented |
 | `POST` | `/api/v1/cart/items` | — | `AddCartItemRequest` -> `201 Created` (`SuccessResponse<CartResponse>`) | Implemented |
 | `PUT` | `/api/v1/cart/items/{cartItemId}` | `UUID` | `UpdateCartItemRequest` -> `200 OK` (`SuccessResponse<CartResponse>`) | Implemented |
+| `PATCH` | `/api/v1/cart/select-all` | — | Query param `selected` (`boolean`) -> `200 OK` (`SuccessResponse<CartResponse>` with `originalPrice`) | Implemented |
 | `DELETE` | `/api/v1/cart/items/{cartItemId}` | `UUID` | `200 OK` (`SuccessResponse<CartResponse>`) | Implemented |
 | `DELETE` | `/api/v1/cart` | — | `204 No Content` | Implemented |
 
@@ -353,7 +357,7 @@ Example `POST /api/v1/address` request (`AddressRequest`):
 
 | Method | Path | ID Type | Request / Response | Status |
 |---|---|---|---|---|
-| `GET` | `/api/v1/wishlist` | — | `Pageable` -> `200 OK` (`PaginationResponse<List<WishlistItemResponse>>`) | Implemented |
+| `GET` | `/api/v1/wishlist` | — | `Pageable` -> `200 OK` (`PaginationResponse<List<WishlistItemResponse>>` with active `variants`) | Implemented |
 | `POST` | `/api/v1/wishlist/{productId}` | `Integer` | Idempotent add -> `201 Created` (`SuccessResponse<WishlistItemResponse>`) | Implemented |
 | `DELETE` | `/api/v1/wishlist/{productId}` | `Integer` | Remove from wishlist -> `204 No Content` | Implemented |
 | `GET` | `/api/v1/wishlist/check/{productId}` | `Integer` | `200 OK` (`SuccessResponse<WishlistCheckResponse>`) | Implemented |
@@ -369,6 +373,7 @@ Example `POST /api/v1/address` request (`AddressRequest`):
 
 | Method | Path | ID Type | Request / Response | Status |
 |---|---|---|---|---|
+| `GET` | `/api/v1/products/{productId}/reviews/me` | `Integer` | `200 OK` (`SuccessResponse<CustomerProductReviewStatusResponse>`) | Implemented |
 | `POST` | `/api/v1/products/{productId}/reviews` | `Integer` | `CreateReviewRequest` -> `201 Created` (`SuccessResponse<ReviewResponse>`, `403` if no `PAID`/`DELIVERED` order, `409` if duplicate) | Implemented |
 | `PUT` | `/api/v1/products/{productId}/reviews/{reviewId}` | `Integer`, `UUID` | `UpdateReviewRequest` -> `200 OK` (`SuccessResponse<ReviewResponse>`) | Implemented |
 | `DELETE` | `/api/v1/products/{productId}/reviews/{reviewId}` | `Integer`, `UUID` | Owner delete -> `204 No Content` | Implemented |

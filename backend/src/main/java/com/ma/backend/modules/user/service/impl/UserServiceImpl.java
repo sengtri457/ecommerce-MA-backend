@@ -3,6 +3,8 @@ package com.ma.backend.modules.user.service.impl;
 import com.ma.backend.common.exception.BadRequestException;
 import com.ma.backend.common.exception.ResourceNotFoundException;
 import com.ma.backend.common.exception.UnauthorizedException;
+import com.ma.backend.modules.address.repository.UserAddressRepository;
+import com.ma.backend.modules.order.repository.OrderRepository;
 import com.ma.backend.modules.user.dto.request.AdminUserFilterRequest;
 import com.ma.backend.modules.user.dto.request.AdminUserRoleUpdateRequest;
 import com.ma.backend.modules.user.dto.request.AdminUserStatusUpdateRequest;
@@ -13,6 +15,7 @@ import com.ma.backend.modules.user.enums.Role;
 import com.ma.backend.modules.user.mapper.UserMapper;
 import com.ma.backend.modules.user.repository.UserRepository;
 import com.ma.backend.modules.user.service.UserService;
+import com.ma.backend.modules.wishlist.repository.WishlistRepository;
 import com.ma.backend.security.service.CurrentUserService;
 import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
@@ -35,6 +38,9 @@ import java.util.UUID;
 public class UserServiceImpl implements UserService {
 
     private final UserRepository userRepository;
+    private final OrderRepository orderRepository;
+    private final WishlistRepository wishlistRepository;
+    private final UserAddressRepository userAddressRepository;
     private final UserMapper userMapper;
     private final CurrentUserService currentUserService;
 
@@ -42,7 +48,7 @@ public class UserServiceImpl implements UserService {
     @Transactional(readOnly = true)
     public UserResponse getCurrentUserProfile() {
         User user = loadActiveCurrentUser();
-        return userMapper.toResponse(user);
+        return enrichProfileCounts(userMapper.toResponse(user), user.getId());
     }
 
     @Override
@@ -52,7 +58,15 @@ public class UserServiceImpl implements UserService {
         user.setFullName(normalizeNullable(request.getFullName()));
         user.setPhoneNumber(normalizeNullable(request.getPhoneNumber()));
         user.setAvatarUrl(normalizeNullable(request.getAvatarUrl()));
-        return userMapper.toResponse(userRepository.save(user));
+        User saved = userRepository.save(user);
+        return enrichProfileCounts(userMapper.toResponse(saved), saved.getId());
+    }
+
+    private UserResponse enrichProfileCounts(UserResponse response, UUID userId) {
+        response.setOrdersCount(orderRepository.countByCustomerId(userId));
+        response.setWishlistCount(wishlistRepository.countActiveByUserId(userId));
+        response.setAddressesCount((long) userAddressRepository.countByUserId(userId));
+        return response;
     }
 
     @Override
