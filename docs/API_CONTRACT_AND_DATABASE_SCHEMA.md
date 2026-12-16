@@ -336,9 +336,18 @@ Example `POST /api/v1/address` request (`AddressRequest`):
 
 ### 2.16 Admin Dashboard (`AdminDashboardController`) — `ROLE_ADMIN` Only
 
+- **Analytics Formulas & Timezone Policy (`ECOM-014` / `#25`):**
+  - Default timezone is `Asia/Phnom_Penh` (UTC+7); day boundaries evaluate `[from 00:00:00, (to + 1 day) 00:00:00)` converted to UTC `Instant`. When `from`/`to` are omitted, the window defaults to the trailing 30 days (max window: 366 days).
+  - `grossSales`: `SUM(orders.total_amount)` for recognized paid statuses (`PAID`, `PROCESSING`, `READY_FOR_PICKUP`, `DISPATCHED`, `OUT_FOR_DELIVERY`, `DELIVERED`), excluding `PAYMENT_PENDING`, `CANCELLED`, and `REFUNDED`.
+  - `completedRefundAmount`: `SUM(refund_requests.amount)` where `status = 'COMPLETED'` and `completed_at` falls in the requested window.
+  - `netSales`: `grossSales - completedRefundAmount`.
+  - `averageOrderValue`: `grossSales / paidOrders` (`0.00` when `paidOrders = 0`).
+
 | Method | Path | ID Type | Request / Response | Status |
 |---|---|---|---|---|
 | `GET` | `/api/v1/admin/dashboard/summary` | — | Optional `lowStockThreshold` (default `5`) -> `200 OK` (`SuccessResponse<AdminCommerceSummaryResponse>`) | Implemented |
+| `GET` | `/api/v1/admin/dashboard/analytics` | — | Optional `from`, `to` (`YYYY-MM-DD`), `timezone` -> `200 OK` (`SuccessResponse<AdminSalesAnalyticsResponse>`) | Implemented |
+| `GET` | `/api/v1/admin/dashboard/top-products` | — | Optional `from`, `to`, `timezone`, `limit` (`1`–`50`) -> `200 OK` (`SuccessResponse<List<TopProductSalesResponse>>`) | Implemented |
 
 ### 2.17 Customer Wishlist (`WishlistController`) — Authenticated Active User (UUID Principal)
 

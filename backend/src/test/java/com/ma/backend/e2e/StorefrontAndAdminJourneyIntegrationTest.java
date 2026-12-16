@@ -564,6 +564,60 @@ class StorefrontAndAdminJourneyIntegrationTest {
                 .andExpect(jsonPath("$.payload.exchangeRate").value(4050.00));
     }
 
+    @Test
+    void adminSalesAnalyticsAndTopProductsExcludeUnpaidCancelledAndEnforceRoleAndTimezone() throws Exception {
+        UUID customerId = UUID.randomUUID();
+        UUID adminId = UUID.randomUUID();
+        String customerToken = "analytics-customer";
+        String adminToken = "analytics-admin";
+
+        stubJwt(customerToken, customerId, "a-cust@example.com");
+        stubJwt(adminToken, adminId, "a-admin@example.com");
+        insertUser(customerId, "a-cust@example.com", "Analytics Shopper", "ROLE_CUSTOMER");
+        insertUser(adminId, "a-admin@example.com", "Analytics Admin", "ROLE_ADMIN");
+
+        // 2026-12-10 00:30 UTC+7 (= 2026-12-09T17:30:00Z): PAID $120
+        insertOrderWithItem(customerId, "AN-PAID-1", "PAID", new BigDecimal("120.00"),
+                Instant.parse("2026-12-09T17:30:00Z"));
+        // 2026-12-10 20:00 UTC+7 (= 2026-12-10T13:00:00Z): PAYMENT_PENDING $99 (excluded from revenue)
+        insertOrderWithItem(customerId, "AN-PEND-1", "PAYMENT_PENDING", new BigDecimal("99.00"),
+                Instant.parse("2026-12-10T13:00:00Z"));
+        // 2026-12-10 21:00 UTC+7 (= 2026-12-10T14:00:00Z): CANCELLED $75 (excluded from revenue)
+        insertOrderWithItem(customerId, "AN-CANC-1", "CANCELLED", new BigDecimal("75.00"),
+                Instant.parse("2026-12-10T14:00:00Z"));
+
+        mockMvc.perform(get("/api/v1/admin/dashboard/analytics")
+                        .header("Authorization", "Bearer " + customerToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/v1/admin/dashboard/analytics")
+                        .param("from", "2026-12-10")
+                        .param("to", "2026-12-10")
+                        .param("timezone", "Asia/Phnom_Penh")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.grossSales").value(120.00))
+                .andExpect(jsonPath("$.payload.netSales").value(120.00))
+                .andExpect(jsonPath("$.payload.totalOrders").value(3))
+                .andExpect(jsonPath("$.payload.paidOrders").value(1))
+                .andExpect(jsonPath("$.payload.cancelledOrders").value(1))
+                .andExpect(jsonPath("$.payload.averageOrderValue").value(120.00))
+                .andExpect(jsonPath("$.payload.dailySales[0].date").value("2026-12-10"))
+                .andExpect(jsonPath("$.payload.dailySales[0].paidOrderCount").value(1));
+
+        mockMvc.perform(get("/api/v1/admin/dashboard/top-products")
+                        .param("from", "2026-12-10")
+                        .param("to", "2026-12-10")
+                        .param("timezone", "Asia/Phnom_Penh")
+                        .param("limit", "5")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.length()").value(1))
+                .andExpect(jsonPath("$.payload[0].productId").value(productAId))
+                .andExpect(jsonPath("$.payload[0].unitsSold").value(1))
+                .andExpect(jsonPath("$.payload[0].grossRevenue").value(120.00));
+    }
+
     private void stubJwt(String tokenValue, UUID userId, String email) {
         Jwt jwt = Jwt.withTokenValue(tokenValue)
                 .header("alg", "ES256")

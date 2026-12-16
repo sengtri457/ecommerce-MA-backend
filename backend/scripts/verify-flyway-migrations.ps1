@@ -42,7 +42,7 @@ try {
         while ((Get-Date) -lt $deadline) {
             Start-Sleep -Seconds 3
             $count = docker exec $ContainerName psql -U $DbUser -d $VerifyDbName -tAc "SELECT COUNT(*) FROM flyway_schema_history WHERE success = true;" 2>$null
-            if ($LASTEXITCODE -eq 0 -and [int]$count -ge 9) {
+            if ($LASTEXITCODE -eq 0 -and [int]$count -ge 10) {
                 $migrated = $true
                 break
             }

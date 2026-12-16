@@ -100,6 +100,7 @@ class FlywayMigrationVerificationTest {
         assertTrue(migrations.containsKey("V1_6__payment_transactions.sql"));
         assertTrue(migrations.containsKey("V1_7__retire_legacy_khqr_expiry_function.sql"));
         assertTrue(migrations.containsKey("V1_8__refund_requests_and_payment_refund_status.sql"));
+        assertTrue(migrations.containsKey("V1_9__analytics_reporting_indexes.sql"));
 
         List<MigrationVersion> versions = new ArrayList<>();
         Set<MigrationVersion> seen = new HashSet<>();
@@ -242,6 +243,14 @@ class FlywayMigrationVerificationTest {
         for (String token : expectedTokens) {
             assertTrue(v18.contains(token), "V1_8 missing expected token: " + token);
         }
+    }
+
+    @Test
+    void v19MigrationAddsAnalyticsReportingIndexes() throws IOException {
+        String v19 = loadMigrations().get("V1_9__analytics_reporting_indexes.sql");
+        assertNotNull(v19);
+        assertTrue(v19.contains("idx_orders_status_created_at"));
+        assertTrue(v19.contains("idx_refund_req_status_completed_at"));
     }
 
     @Test

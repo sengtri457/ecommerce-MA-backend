@@ -48,7 +48,8 @@ BEGIN
         'idx_inventory_res_expiry', 'uq_orders_customer_idempotency_key',
         'uq_payment_tx_active_pending_order', 'uq_payment_tx_provider_tx_id',
         'idx_payment_tx_pending_expiry', 'uq_refund_req_active_order',
-        'uq_refund_req_customer_idempotency', 'uq_refund_req_payout_ref'
+        'uq_refund_req_customer_idempotency', 'uq_refund_req_payout_ref',
+        'idx_orders_status_created_at', 'idx_refund_req_status_completed_at'
     ] LOOP
         IF NOT EXISTS (
             SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND indexname = expected_index
