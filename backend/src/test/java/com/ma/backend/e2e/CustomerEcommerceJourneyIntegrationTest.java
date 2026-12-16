@@ -166,6 +166,8 @@ class CustomerEcommerceJourneyIntegrationTest {
         jdbcTemplate.execute("DROP TABLE IF EXISTS order_status_history");
         jdbcTemplate.execute("DROP TABLE IF EXISTS order_items");
         jdbcTemplate.execute("DROP TABLE IF EXISTS orders");
+        jdbcTemplate.execute("DROP TABLE IF EXISTS product_reviews");
+        jdbcTemplate.execute("DROP TABLE IF EXISTS user_wishlist");
         jdbcTemplate.execute("DROP TABLE IF EXISTS user_cart_items");
         jdbcTemplate.execute("DROP TABLE IF EXISTS user_addresses");
         jdbcTemplate.execute("DROP TABLE IF EXISTS product_images");

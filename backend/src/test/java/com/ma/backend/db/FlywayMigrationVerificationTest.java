@@ -15,7 +15,9 @@ import com.ma.backend.modules.order.entity.OrderStatusHistory;
 import com.ma.backend.modules.payment.entity.PaymentStatusHistory;
 import com.ma.backend.modules.payment.entity.PaymentTransaction;
 import com.ma.backend.modules.payment.entity.RefundRequest;
+import com.ma.backend.modules.review.entity.ProductReview;
 import com.ma.backend.modules.user.entity.User;
+import com.ma.backend.modules.wishlist.entity.WishlistItem;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.JoinColumn;
@@ -67,6 +69,8 @@ class FlywayMigrationVerificationTest {
             PaymentTransaction.class,
             PaymentStatusHistory.class,
             RefundRequest.class,
+            WishlistItem.class,
+            ProductReview.class,
             Department.class,
             Category.class,
             Subcategory.class,

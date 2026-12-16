@@ -340,6 +340,37 @@ Example `POST /api/v1/address` request (`AddressRequest`):
 |---|---|---|---|---|
 | `GET` | `/api/v1/admin/dashboard/summary` | — | Optional `lowStockThreshold` (default `5`) -> `200 OK` (`SuccessResponse<AdminCommerceSummaryResponse>`) | Implemented |
 
+### 2.17 Customer Wishlist (`WishlistController`) — Authenticated Active User (UUID Principal)
+
+| Method | Path | ID Type | Request / Response | Status |
+|---|---|---|---|---|
+| `GET` | `/api/v1/wishlist` | — | `Pageable` -> `200 OK` (`PaginationResponse<List<WishlistItemResponse>>`) | Implemented |
+| `POST` | `/api/v1/wishlist/{productId}` | `Integer` | Idempotent add -> `201 Created` (`SuccessResponse<WishlistItemResponse>`) | Implemented |
+| `DELETE` | `/api/v1/wishlist/{productId}` | `Integer` | Remove from wishlist -> `204 No Content` | Implemented |
+| `GET` | `/api/v1/wishlist/check/{productId}` | `Integer` | `200 OK` (`SuccessResponse<WishlistCheckResponse>`) | Implemented |
+
+### 2.18 Public Product Reviews (`PublicReviewController`) — Public (`GET /api/v1/catalog/**`)
+
+| Method | Path | ID Type | Request / Response | Status |
+|---|---|---|---|---|
+| `GET` | `/api/v1/catalog/products/{productId}/reviews` | `Integer` | `Pageable` -> `200 OK` (`PaginationResponse<List<ReviewResponse>>`) | Implemented |
+| `GET` | `/api/v1/catalog/products/{productId}/reviews/summary` | `Integer` | `200 OK` (`SuccessResponse<ProductRatingSummaryResponse>`) | Implemented |
+
+### 2.19 Customer Product Reviews (`CustomerReviewController`) — Authenticated Verified Purchaser (`PAID` or `DELIVERED` Order)
+
+| Method | Path | ID Type | Request / Response | Status |
+|---|---|---|---|---|
+| `POST` | `/api/v1/products/{productId}/reviews` | `Integer` | `CreateReviewRequest` -> `201 Created` (`SuccessResponse<ReviewResponse>`, `403` if no `PAID`/`DELIVERED` order, `409` if duplicate) | Implemented |
+| `PUT` | `/api/v1/products/{productId}/reviews/{reviewId}` | `Integer`, `UUID` | `UpdateReviewRequest` -> `200 OK` (`SuccessResponse<ReviewResponse>`) | Implemented |
+| `DELETE` | `/api/v1/products/{productId}/reviews/{reviewId}` | `Integer`, `UUID` | Owner delete -> `204 No Content` | Implemented |
+
+### 2.20 Admin Product Reviews (`AdminReviewController`) — `ROLE_ADMIN` Only
+
+| Method | Path | ID Type | Request / Response | Status |
+|---|---|---|---|---|
+| `GET` | `/api/v1/admin/reviews` | — | `AdminReviewFilterRequest` + `Pageable` -> `200 OK` (`PaginationResponse<List<ReviewResponse>>`) | Implemented |
+| `DELETE` | `/api/v1/admin/reviews/{reviewId}` | `UUID` | Moderation delete + rating sync -> `204 No Content` | Implemented |
+
 ---
 
 ## 3. Planned Endpoints (Not Yet Implemented)

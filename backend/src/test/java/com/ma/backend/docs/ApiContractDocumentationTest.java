@@ -14,8 +14,12 @@ import com.ma.backend.modules.payment.controller.AdminPaymentController;
 import com.ma.backend.modules.payment.controller.AdminRefundController;
 import com.ma.backend.modules.payment.controller.CustomerRefundController;
 import com.ma.backend.modules.payment.controller.PaymentController;
+import com.ma.backend.modules.review.controller.AdminReviewController;
+import com.ma.backend.modules.review.controller.CustomerReviewController;
+import com.ma.backend.modules.review.controller.PublicReviewController;
 import com.ma.backend.modules.user.controller.AdminUserController;
 import com.ma.backend.modules.user.controller.UserProfileController;
+import com.ma.backend.modules.wishlist.controller.WishlistController;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -56,7 +60,11 @@ class ApiContractDocumentationTest {
             AdminRefundController.class,
             AdminUserController.class,
             AdminCatalogController.class,
-            AdminProductController.class
+            AdminProductController.class,
+            WishlistController.class,
+            PublicReviewController.class,
+            CustomerReviewController.class,
+            AdminReviewController.class
     );
 
     private static final Pattern IMPLEMENTED_ROW_PATTERN = Pattern.compile(
