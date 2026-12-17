@@ -3,6 +3,7 @@ package com.ma.backend.modules.order.service.impl;
 import com.ma.backend.common.exception.BadRequestException;
 import com.ma.backend.common.exception.ConflictException;
 import com.ma.backend.common.exception.ResourceNotFoundException;
+import com.ma.backend.config.ShippingPolicyProperties;
 import com.ma.backend.modules.address.entity.UserAddress;
 import com.ma.backend.modules.address.repository.UserAddressRepository;
 import com.ma.backend.modules.cart.entity.CartItem;
@@ -23,6 +24,7 @@ import com.ma.backend.modules.order.enums.OrderStatus;
 import com.ma.backend.modules.order.repository.OrderRepository;
 import com.ma.backend.modules.order.repository.OrderStatusHistoryRepository;
 import com.ma.backend.modules.payment.config.PaymentExpiryProperties;
+import com.ma.backend.modules.payment.config.RefundProperties;
 import com.ma.backend.modules.promotion.dto.AppliedPromotionResult;
 import com.ma.backend.modules.promotion.service.PromotionService;
 import com.ma.backend.modules.user.entity.User;
@@ -84,11 +86,15 @@ class CheckoutServiceImplTest {
     private CurrentUserService currentUserService;
 
     private PaymentExpiryProperties paymentExpiryProperties;
+    private ShippingPolicyProperties shippingPolicyProperties;
+    private RefundProperties refundProperties;
     private CheckoutServiceImpl checkoutService;
 
     @BeforeEach
     void setUp() {
         paymentExpiryProperties = new PaymentExpiryProperties();
+        shippingPolicyProperties = new ShippingPolicyProperties();
+        refundProperties = new RefundProperties();
         checkoutService = new CheckoutServiceImpl(
                 cartItemRepository,
                 userAddressRepository,
@@ -99,7 +105,9 @@ class CheckoutServiceImplTest {
                 promotionService,
                 storeSettingsService,
                 currentUserService,
-                paymentExpiryProperties
+                paymentExpiryProperties,
+                shippingPolicyProperties,
+                refundProperties
         );
     }
 
@@ -396,6 +404,8 @@ class CheckoutServiceImplTest {
 
         CheckoutPreviewResponse preview = checkoutService.previewCheckout(req);
         assertEquals(new BigDecimal("4050.50"), preview.getExchangeRate());
+        assertNotNull(preview.getEstimatedShipDate());
+        assertEquals(7, preview.getRefundWindowDays());
     }
 
     private User activeUser(UUID id) {

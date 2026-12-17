@@ -308,7 +308,9 @@ class CustomerEcommerceJourneyIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.payload.subtotal").value(120.00))
                 .andExpect(jsonPath("$.payload.shippingFee").value(0.00))
-                .andExpect(jsonPath("$.payload.totalAmount").value(120.00));
+                .andExpect(jsonPath("$.payload.totalAmount").value(120.00))
+                .andExpect(jsonPath("$.payload.estimatedShipDate").isNotEmpty())
+                .andExpect(jsonPath("$.payload.refundWindowDays").value(7));
 
         String placeOrderBody = """
                 {
@@ -323,6 +325,8 @@ class CustomerEcommerceJourneyIntegrationTest {
                         .content(placeOrderBody))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.payload.status").value("PAYMENT_PENDING"))
+                .andExpect(jsonPath("$.payload.estimatedShipDate").isNotEmpty())
+                .andExpect(jsonPath("$.payload.refundWindowDays").value(7))
                 .andReturn();
         JsonNode orderPayload = readPayload(orderResult);
         String orderId = orderPayload.path("orderId").asString();
@@ -392,6 +396,9 @@ class CustomerEcommerceJourneyIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.payload.status").value("PAID"))
                 .andExpect(jsonPath("$.payload.paymentTransactionId").value("bk-e2e-tx-001"))
+                .andExpect(jsonPath("$.payload.estimatedShipDate").isNotEmpty())
+                .andExpect(jsonPath("$.payload.refundWindowDays").value(7))
+                .andExpect(jsonPath("$.payload.refundEligibleUntil").isNotEmpty())
                 .andExpect(jsonPath("$.payload.statusHistory.length()").value(2));
 
         assertEquals(3, currentVariantStock(activeVariantAId));
@@ -427,7 +434,9 @@ class CustomerEcommerceJourneyIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"note\": \"Changed size\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.payload.status").value("CANCELLED"));
+                .andExpect(jsonPath("$.payload.status").value("CANCELLED"))
+                .andExpect(jsonPath("$.payload.estimatedShipDate").doesNotExist())
+                .andExpect(jsonPath("$.payload.refundEligibleUntil").doesNotExist());
 
         mockMvc.perform(get("/api/v1/payments/khqr/status/{orderId}", orderId)
                         .header("Authorization", "Bearer " + jwtToken))
@@ -622,6 +631,13 @@ class CustomerEcommerceJourneyIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.payload.status").value("COMPLETED"))
                 .andExpect(jsonPath("$.payload.payoutReference").value("BK-PAYOUT-E2E-1"));
+
+        mockMvc.perform(get("/api/v1/orders/{orderId}", orderId)
+                        .header("Authorization", "Bearer " + customerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.status").value("REFUNDED"))
+                .andExpect(jsonPath("$.payload.estimatedShipDate").doesNotExist())
+                .andExpect(jsonPath("$.payload.refundEligibleUntil").doesNotExist());
 
         mockMvc.perform(get("/api/v1/payments/khqr/status/{orderId}", orderId)
                         .header("Authorization", "Bearer " + customerToken))

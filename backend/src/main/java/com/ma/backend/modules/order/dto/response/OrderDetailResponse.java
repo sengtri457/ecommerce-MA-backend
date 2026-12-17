@@ -8,6 +8,7 @@ import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
@@ -34,6 +35,9 @@ public class OrderDetailResponse {
     private List<CheckoutItemSnapshotResponse> items;
     private List<OrderStatusHistoryResponse> statusHistory;
     private String notes;
+    private LocalDate estimatedShipDate;
+    private Integer refundWindowDays;
+    private Instant refundEligibleUntil;
     private Instant dispatchedAt;
     private Instant deliveredAt;
     private Instant createdAt;

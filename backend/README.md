@@ -258,9 +258,17 @@ http://localhost:8080
 
 The port can be changed through the Spring Boot application configuration.
 
+### 5. Seed Sample Catalog Data (Optional, Local/Dev)
+
+After running the application at least once (so Flyway applies all schema migrations), populate realistic departments, categories, subcategories, 12 sample products with images and variants, active hero banners, and promo codes (`FIRST20`, `VIP10`) against Docker PostgreSQL from the repository root:
+
+```powershell
+.\backend\scripts\seed-dev-catalog.ps1
+```
+
 ## API Documentation
 
-The project uses **Scalar** as its interactive API documentation interface, powered by Springdoc OpenAPI.
+The project uses **Scalar** as its interactive API documentation interface, powered by Springdoc OpenAPI. For Flutter mobile client setup, DTO mappings, Bakong KHQR polling, estimated ship dates, and refund policy integration, see [`docs/FLUTTER_MOBILE_INTEGRATION_GUIDE.md`](../docs/FLUTTER_MOBILE_INTEGRATION_GUIDE.md).
 
 Once the application is running, access:
 

@@ -6,6 +6,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
 
 @Data
@@ -24,4 +25,6 @@ public class CheckoutPreviewResponse {
     private String currency;
     private BigDecimal exchangeRate;
     private String paymentMethod;
+    private LocalDate estimatedShipDate;
+    private Integer refundWindowDays;
 }

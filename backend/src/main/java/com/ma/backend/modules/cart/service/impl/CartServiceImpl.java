@@ -4,6 +4,7 @@ import com.ma.backend.common.exception.BadRequestException;
 import com.ma.backend.common.exception.ConflictException;
 import com.ma.backend.common.exception.ResourceNotFoundException;
 import com.ma.backend.common.exception.UnauthorizedException;
+import com.ma.backend.config.ShippingPolicyProperties;
 import com.ma.backend.modules.cart.dto.request.AddCartItemRequest;
 import com.ma.backend.modules.cart.dto.request.UpdateCartItemRequest;
 import com.ma.backend.modules.cart.dto.response.CartItemResponse;
@@ -17,6 +18,7 @@ import com.ma.backend.modules.catalog.entity.ProductVariant;
 import com.ma.backend.modules.catalog.repository.ProductVariantRepository;
 import com.ma.backend.modules.user.entity.User;
 import com.ma.backend.modules.user.repository.UserRepository;
+import com.ma.backend.modules.wishlist.service.WishlistService;
 import com.ma.backend.security.service.CurrentUserService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -39,6 +41,8 @@ public class CartServiceImpl implements CartService {
     private final ProductVariantRepository productVariantRepository;
     private final UserRepository userRepository;
     private final CurrentUserService currentUserService;
+    private final WishlistService wishlistService;
+    private final ShippingPolicyProperties shippingPolicyProperties;
 
     @Override
     @Transactional(readOnly = true)
@@ -136,6 +140,27 @@ public class CartServiceImpl implements CartService {
 
     @Override
     @Transactional
+    public CartResponse moveItemToWishlist(UUID cartItemId) {
+        UUID userId = currentUserService.getUserId();
+        lockActiveUser(userId);
+
+        CartItem item = cartItemRepository.findByIdAndUserId(cartItemId, userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Cart item not found."));
+
+        ProductVariant variant = item.getVariant();
+        Product product = variant != null ? variant.getProduct() : null;
+        if (product == null || product.getId() == null) {
+            throw new ResourceNotFoundException("Product not found.");
+        }
+
+        // Add to wishlist before deleting the cart row so unavailable/deleted products roll back intact.
+        wishlistService.addToWishlist(product.getId());
+        cartItemRepository.delete(item);
+        return buildCartResponse(userId);
+    }
+
+    @Override
+    @Transactional
     public CartResponse removeItem(UUID cartItemId) {
         UUID userId = currentUserService.getUserId();
         lockActiveUser(userId);
@@ -195,6 +220,9 @@ public class CartServiceImpl implements CartService {
                 .filter(item -> item.isSelected() && item.isAvailable())
                 .map(CartItemResponse::getLineTotal)
                 .reduce(BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP), BigDecimal::add);
+        BigDecimal estimatedShippingFee = shippingPolicyProperties.calculateShippingFee(estimatedSubtotal);
+        BigDecimal freeShippingThreshold = shippingPolicyProperties.resolvedFreeThreshold();
+        BigDecimal estimatedTotal = estimatedSubtotal.add(estimatedShippingFee).setScale(2, RoundingMode.HALF_UP);
 
         return CartResponse.builder()
                 .items(itemResponses)
@@ -202,6 +230,9 @@ public class CartServiceImpl implements CartService {
                 .totalQuantity(totalQuantity)
                 .selectedQuantity(selectedQuantity)
                 .estimatedSubtotal(estimatedSubtotal)
+                .estimatedShippingFee(estimatedShippingFee)
+                .freeShippingThreshold(freeShippingThreshold)
+                .estimatedTotal(estimatedTotal)
                 .currency(DEFAULT_CURRENCY)
                 .pricingNote(PRICING_NOTE)
                 .build();

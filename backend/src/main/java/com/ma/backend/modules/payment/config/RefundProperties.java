@@ -13,7 +13,16 @@ public class RefundProperties {
 
     private int windowDays = 7;
 
+    public int resolvedWindowDays() {
+        return windowDays > 0 ? windowDays : 7;
+    }
+
+    public String refundPolicySummary() {
+        return "Orders are eligible for a refund request within " + resolvedWindowDays()
+                + " days of payment confirmation.";
+    }
+
     public Duration windowDuration() {
-        return Duration.ofDays(windowDays > 0 ? windowDays : 7);
+        return Duration.ofDays(resolvedWindowDays());
     }
 }

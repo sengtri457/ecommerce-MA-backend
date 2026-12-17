@@ -261,18 +261,22 @@ Example `POST /api/v1/address` request (`AddressRequest`):
 
 ### 2.8 Shopping Cart (`CartController`) — Authenticated Active User (UUID Principal)
 
+`CartResponse` includes `estimatedSubtotal`, `estimatedShippingFee` (`$2.50` standard or `$0.00` when subtotal `<= $0.00` or `>= $100.00`), `freeShippingThreshold`, and `estimatedTotal`.
+
 | Method | Path | ID Type | Request / Response | Status |
 |---|---|---|---|---|
 | `GET` | `/api/v1/cart` | — | `200 OK` (`SuccessResponse<CartResponse>`) | Implemented |
 | `POST` | `/api/v1/cart/items` | — | `AddCartItemRequest` -> `201 Created` (`SuccessResponse<CartResponse>`) | Implemented |
 | `PUT` | `/api/v1/cart/items/{cartItemId}` | `UUID` | `UpdateCartItemRequest` -> `200 OK` (`SuccessResponse<CartResponse>`) | Implemented |
 | `PATCH` | `/api/v1/cart/select-all` | — | Query param `selected` (`boolean`) -> `200 OK` (`SuccessResponse<CartResponse>` with `originalPrice`) | Implemented |
+| `POST` | `/api/v1/cart/items/{cartItemId}/move-to-wishlist` | `UUID` | Atomically add item's product to wishlist and remove from cart -> `200 OK` (`SuccessResponse<CartResponse>`) | Implemented |
 | `DELETE` | `/api/v1/cart/items/{cartItemId}` | `UUID` | `200 OK` (`SuccessResponse<CartResponse>`) | Implemented |
 | `DELETE` | `/api/v1/cart` | — | `204 No Content` | Implemented |
 
 ### 2.9 Checkout (`CheckoutController`) — Authenticated Active User (UUID Principal)
 
 - **Pricing policy (v1):** Server recalculates authoritative `BigDecimal` prices from catalog (`variant.priceOverride ?? product.basePrice`). Shipping is `$0.00` for subtotals `>= $100.00`, otherwise `$2.50` (`USD`, default payment method `BAKONG_KHQR`, exchange rate `4100.00`).
+- **Ship date & refund policy:** `CheckoutPreviewResponse` and `CheckoutOrderResponse` expose auto-calculated `estimatedShipDate` (`YYYY-MM-DD`, `+2` Mon–Fri business days in `Asia/Phnom_Penh`) and `refundWindowDays` (`7` days).
 - **Idempotency:** `POST /api/v1/checkout/place-order` requires a per-customer idempotency key via `Idempotency-Key` header or `idempotencyKey` body field. Repeated requests with the same key return the existing order without duplicating orders or stock reservations.
 
 | Method | Path | ID Type | Request / Response | Status |
@@ -281,6 +285,8 @@ Example `POST /api/v1/address` request (`AddressRequest`):
 | `POST` | `/api/v1/checkout/place-order` | — | `Idempotency-Key` + `PlaceOrderRequest` -> `201 Created` (`SuccessResponse<CheckoutOrderResponse>`) | Implemented |
 
 ### 2.10 Customer Orders (`CustomerOrderController`) — Authenticated Active User (UUID Principal)
+
+`OrderSummaryResponse` includes `estimatedShipDate`, and `OrderDetailResponse` exposes `estimatedShipDate`, `refundWindowDays`, and `refundEligibleUntil` (populated for refund-eligible paid statuses, `null` otherwise; `estimatedShipDate` is `null` on `CANCELLED` and `REFUNDED` orders).
 
 | Method | Path | ID Type | Request / Response | Status |
 |---|---|---|---|---|
@@ -407,7 +413,7 @@ Example `POST /api/v1/address` request (`AddressRequest`):
 | Method | Path | ID Type | Request / Response | Status |
 |---|---|---|---|---|
 | `GET` | `/api/v1/storefront/banners` | — | Active banners in schedule window -> `200 OK` (`SuccessResponse<List<BannerResponse>>`) | Implemented |
-| `GET` | `/api/v1/storefront/settings` | — | Public store metadata & KHR rate -> `200 OK` (`SuccessResponse<PublicStoreSettingsResponse>`) | Implemented |
+| `GET` | `/api/v1/storefront/settings` | — | Public store metadata, KHR rate, shipping policy (`standardShippingFee`, `freeShippingThreshold`, `estimatedShipBusinessDays`), and refund policy (`refundWindowDays`, `refundPolicySummary`) -> `200 OK` (`SuccessResponse<PublicStoreSettingsResponse>`) | Implemented |
 
 ### 2.24 Admin Home Banners (`AdminBannerController`) — `ROLE_ADMIN` Only
 
