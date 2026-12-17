@@ -4,6 +4,7 @@ import com.ma.backend.common.exception.BadRequestException;
 import com.ma.backend.common.exception.ConflictException;
 import com.ma.backend.common.exception.ResourceNotFoundException;
 import com.ma.backend.common.exception.UnauthorizedException;
+import com.ma.backend.config.ShippingPolicyProperties;
 import com.ma.backend.modules.cart.dto.request.AddCartItemRequest;
 import com.ma.backend.modules.cart.dto.request.UpdateCartItemRequest;
 import com.ma.backend.modules.cart.dto.response.CartResponse;
@@ -16,6 +17,7 @@ import com.ma.backend.modules.catalog.repository.ProductVariantRepository;
 import com.ma.backend.modules.user.entity.User;
 import com.ma.backend.modules.user.enums.Role;
 import com.ma.backend.modules.user.repository.UserRepository;
+import com.ma.backend.modules.wishlist.service.WishlistService;
 import com.ma.backend.security.service.CurrentUserService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -56,15 +58,22 @@ class CartServiceImplTest {
     @Mock
     private CurrentUserService currentUserService;
 
+    @Mock
+    private WishlistService wishlistService;
+
+    private ShippingPolicyProperties shippingPolicyProperties;
     private CartServiceImpl cartService;
 
     @BeforeEach
     void setUp() {
+        shippingPolicyProperties = new ShippingPolicyProperties();
         cartService = new CartServiceImpl(
                 cartItemRepository,
                 productVariantRepository,
                 userRepository,
-                currentUserService
+                currentUserService,
+                wishlistService,
+                shippingPolicyProperties
         );
     }
 
@@ -230,12 +239,84 @@ class CartServiceImplTest {
         verify(userRepository).findByIdForUpdate(userId);
         verify(cartItemRepository).deleteByUserId(userId);
 
-        for (String methodName : List.of("addItem", "selectAllItems", "clearCart")) {
+        for (String methodName : List.of("addItem", "selectAllItems", "moveItemToWishlist", "clearCart")) {
             Method method = findMethod(methodName);
             Transactional tx = method.getAnnotation(Transactional.class);
             assertNotNull(tx);
             assertFalse(tx.readOnly());
         }
+    }
+
+    @Test
+    void getCurrentCartComputesShippingEstimateAcrossThresholdAndUnselectedStates() {
+        UUID userId = UUID.randomUUID();
+        User user = activeUser(userId);
+        Product product = activeProduct(14, new BigDecimal("40.00"));
+        ProductVariant variant = activeVariant(UUID.randomUUID(), product, 5, null);
+
+        CartItem item = new CartItem();
+        item.setId(UUID.randomUUID());
+        item.setUser(user);
+        item.setVariant(variant);
+        item.setQuantity(2);
+        item.setSelected(true);
+
+        when(currentUserService.getUserId()).thenReturn(userId);
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(cartItemRepository.findByUserIdOrderByCreatedAtAsc(userId)).thenReturn(List.of(item));
+
+        CartResponse underThreshold = cartService.getCurrentCart();
+        assertEquals(new BigDecimal("80.00"), underThreshold.getEstimatedSubtotal());
+        assertEquals(new BigDecimal("2.50"), underThreshold.getEstimatedShippingFee());
+        assertEquals(new BigDecimal("100.00"), underThreshold.getFreeShippingThreshold());
+        assertEquals(new BigDecimal("82.50"), underThreshold.getEstimatedTotal());
+
+        item.setQuantity(3);
+        CartResponse atThreshold = cartService.getCurrentCart();
+        assertEquals(new BigDecimal("120.00"), atThreshold.getEstimatedSubtotal());
+        assertEquals(new BigDecimal("0.00"), atThreshold.getEstimatedShippingFee());
+        assertEquals(new BigDecimal("120.00"), atThreshold.getEstimatedTotal());
+
+        when(cartItemRepository.findByUserIdOrderByCreatedAtAsc(userId)).thenReturn(List.of());
+        CartResponse emptyCart = cartService.getCurrentCart();
+        assertEquals(new BigDecimal("0.00"), emptyCart.getEstimatedSubtotal());
+        assertEquals(new BigDecimal("0.00"), emptyCart.getEstimatedShippingFee());
+        assertEquals(new BigDecimal("0.00"), emptyCart.getEstimatedTotal());
+    }
+
+    @Test
+    void moveItemToWishlistMovesOwnedItemAndPreservesCartItemOnWishlistFailure() {
+        UUID userId = UUID.randomUUID();
+        UUID cartItemId = UUID.randomUUID();
+        User user = activeUser(userId);
+        Product product = activeProduct(15, new BigDecimal("75.00"));
+        ProductVariant variant = activeVariant(UUID.randomUUID(), product, 5, null);
+
+        CartItem item = new CartItem();
+        item.setId(cartItemId);
+        item.setUser(user);
+        item.setVariant(variant);
+        item.setQuantity(1);
+        item.setSelected(true);
+
+        when(currentUserService.getUserId()).thenReturn(userId);
+        when(userRepository.findByIdForUpdate(userId)).thenReturn(Optional.of(user));
+        when(cartItemRepository.findByIdAndUserId(cartItemId, userId)).thenReturn(Optional.of(item));
+        when(cartItemRepository.findByUserIdOrderByCreatedAtAsc(userId)).thenReturn(List.of());
+
+        CartResponse moved = cartService.moveItemToWishlist(cartItemId);
+        verify(wishlistService).addToWishlist(15);
+        verify(cartItemRepository).delete(item);
+        assertEquals(0, moved.getTotalLineItems());
+        assertEquals(new BigDecimal("0.00"), moved.getEstimatedTotal());
+
+        UUID missingId = UUID.randomUUID();
+        when(cartItemRepository.findByIdAndUserId(missingId, userId)).thenReturn(Optional.empty());
+        assertThrows(ResourceNotFoundException.class, () -> cartService.moveItemToWishlist(missingId));
+
+        when(wishlistService.addToWishlist(15)).thenThrow(new ResourceNotFoundException("Product not found."));
+        assertThrows(ResourceNotFoundException.class, () -> cartService.moveItemToWishlist(cartItemId));
+        verify(cartItemRepository, org.mockito.Mockito.times(1)).delete(item);
     }
 
     @Test

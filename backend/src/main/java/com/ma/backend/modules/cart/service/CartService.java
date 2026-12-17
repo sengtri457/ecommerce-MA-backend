@@ -16,6 +16,8 @@ public interface CartService {
 
     CartResponse selectAllItems(boolean selected);
 
+    CartResponse moveItemToWishlist(UUID cartItemId);
+
     CartResponse removeItem(UUID cartItemId);
 
     void clearCart();

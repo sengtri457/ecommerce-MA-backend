@@ -574,7 +574,12 @@ class StorefrontAndAdminJourneyIntegrationTest {
         mockMvc.perform(get("/api/v1/storefront/settings"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.payload.storeName").value("MA Flagship Boutique"))
-                .andExpect(jsonPath("$.payload.exchangeRateKhr").value(4050.00));
+                .andExpect(jsonPath("$.payload.exchangeRateKhr").value(4050.00))
+                .andExpect(jsonPath("$.payload.standardShippingFee").value(2.50))
+                .andExpect(jsonPath("$.payload.freeShippingThreshold").value(100.00))
+                .andExpect(jsonPath("$.payload.estimatedShipBusinessDays").value(2))
+                .andExpect(jsonPath("$.payload.refundWindowDays").value(7))
+                .andExpect(jsonPath("$.payload.refundPolicySummary").isNotEmpty());
 
         MvcResult addrRes = mockMvc.perform(post("/api/v1/address")
                         .header("Authorization", "Bearer " + customerToken)
@@ -593,7 +598,7 @@ class StorefrontAndAdminJourneyIntegrationTest {
         String addressId = objectMapper.readTree(addrRes.getResponse().getContentAsString())
                 .get("payload").get("id").asString();
 
-        mockMvc.perform(post("/api/v1/cart/items")
+        MvcResult cartAddRes = mockMvc.perform(post("/api/v1/cart/items")
                         .header("Authorization", "Bearer " + customerToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of(
@@ -601,7 +606,13 @@ class StorefrontAndAdminJourneyIntegrationTest {
                                 "quantity", 1
                         ))))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.payload.items[0].originalPrice").value(150.00));
+                .andExpect(jsonPath("$.payload.items[0].originalPrice").value(150.00))
+                .andExpect(jsonPath("$.payload.estimatedShippingFee").value(0.00))
+                .andExpect(jsonPath("$.payload.freeShippingThreshold").value(100.00))
+                .andExpect(jsonPath("$.payload.estimatedTotal").value(120.00))
+                .andReturn();
+        String cartItemId = objectMapper.readTree(cartAddRes.getResponse().getContentAsString())
+                .get("payload").get("items").get(0).get("id").asString();
 
         // Select-all toggles cart selection atomically
         mockMvc.perform(patch("/api/v1/cart/select-all")
@@ -609,21 +620,39 @@ class StorefrontAndAdminJourneyIntegrationTest {
                         .header("Authorization", "Bearer " + customerToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.payload.selectedQuantity").value(0))
-                .andExpect(jsonPath("$.payload.estimatedSubtotal").value(0.00));
+                .andExpect(jsonPath("$.payload.estimatedSubtotal").value(0.00))
+                .andExpect(jsonPath("$.payload.estimatedShippingFee").value(0.00))
+                .andExpect(jsonPath("$.payload.estimatedTotal").value(0.00));
 
         mockMvc.perform(patch("/api/v1/cart/select-all")
                         .param("selected", "true")
                         .header("Authorization", "Bearer " + customerToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.payload.selectedQuantity").value(1))
-                .andExpect(jsonPath("$.payload.estimatedSubtotal").value(120.00));
+                .andExpect(jsonPath("$.payload.estimatedSubtotal").value(120.00))
+                .andExpect(jsonPath("$.payload.estimatedShippingFee").value(0.00))
+                .andExpect(jsonPath("$.payload.estimatedTotal").value(120.00));
 
         mockMvc.perform(post("/api/v1/checkout/preview")
                         .header("Authorization", "Bearer " + customerToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of("shippingAddressId", addressId))))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.payload.exchangeRate").value(4050.00));
+                .andExpect(jsonPath("$.payload.exchangeRate").value(4050.00))
+                .andExpect(jsonPath("$.payload.estimatedShipDate").isNotEmpty())
+                .andExpect(jsonPath("$.payload.refundWindowDays").value(7));
+
+        // Atomic move-to-wishlist removes cart row and adds product to customer's wishlist
+        mockMvc.perform(post("/api/v1/cart/items/{cartItemId}/move-to-wishlist", cartItemId)
+                        .header("Authorization", "Bearer " + customerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.totalLineItems").value(0))
+                .andExpect(jsonPath("$.payload.estimatedTotal").value(0.00));
+
+        mockMvc.perform(get("/api/v1/wishlist")
+                        .header("Authorization", "Bearer " + customerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload[0].productId").value(productAId));
     }
 
     @Test

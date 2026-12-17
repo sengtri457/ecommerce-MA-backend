@@ -8,6 +8,7 @@ import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
@@ -31,5 +32,7 @@ public class CheckoutOrderResponse {
     private ShippingAddressSnapshotResponse shippingAddress;
     private List<CheckoutItemSnapshotResponse> items;
     private String notes;
+    private LocalDate estimatedShipDate;
+    private Integer refundWindowDays;
     private Instant createdAt;
 }

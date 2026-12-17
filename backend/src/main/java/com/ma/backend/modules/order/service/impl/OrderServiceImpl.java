@@ -3,6 +3,7 @@ package com.ma.backend.modules.order.service.impl;
 import com.ma.backend.common.exception.ConflictException;
 import com.ma.backend.common.exception.ResourceNotFoundException;
 import com.ma.backend.common.exception.UnauthorizedException;
+import com.ma.backend.config.ShippingPolicyProperties;
 import com.ma.backend.modules.inventory.dto.InventoryReservationSummary;
 import com.ma.backend.modules.inventory.enums.ReservationStatus;
 import com.ma.backend.modules.inventory.service.InventoryReservationService;
@@ -20,6 +21,7 @@ import com.ma.backend.modules.order.repository.OrderRepository;
 import com.ma.backend.modules.order.repository.OrderStatusHistoryRepository;
 import com.ma.backend.modules.order.service.OrderService;
 import com.ma.backend.modules.order.service.OrderStatusTransitionPolicy;
+import com.ma.backend.modules.payment.config.RefundProperties;
 import com.ma.backend.modules.payment.entity.PaymentStatusHistory;
 import com.ma.backend.modules.payment.entity.PaymentTransaction;
 import com.ma.backend.modules.payment.enums.PaymentStatus;
@@ -42,14 +44,25 @@ import org.springframework.util.StringUtils;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
 public class OrderServiceImpl implements OrderService {
+
+    private static final Set<OrderStatus> REFUND_ELIGIBLE_STATUSES = EnumSet.of(
+            OrderStatus.PAID,
+            OrderStatus.PROCESSING,
+            OrderStatus.READY_FOR_PICKUP,
+            OrderStatus.DELIVERED
+    );
 
     private final OrderRepository orderRepository;
     private final OrderStatusHistoryRepository orderStatusHistoryRepository;
@@ -61,6 +74,8 @@ public class OrderServiceImpl implements OrderService {
     private final CurrentUserService currentUserService;
     private final RefundService refundService;
     private final PromotionService promotionService;
+    private final ShippingPolicyProperties shippingPolicyProperties;
+    private final RefundProperties refundProperties;
 
     @Override
     @Transactional(readOnly = true)
@@ -375,6 +390,9 @@ public class OrderServiceImpl implements OrderService {
         int itemCount = order.getItems().stream()
                 .mapToInt(item -> item.getQuantity() != null ? item.getQuantity() : 0)
                 .sum();
+        LocalDate estimatedShipDate = isShipDateApplicable(order.getStatus())
+                ? shippingPolicyProperties.calculateEstimatedShipDate(order.getCreatedAt())
+                : null;
         return OrderSummaryResponse.builder()
                 .orderId(order.getId())
                 .orderNumber(order.getOrderNumber())
@@ -384,6 +402,7 @@ public class OrderServiceImpl implements OrderService {
                 .totalAmount(order.getTotalAmount())
                 .currency(order.getPaymentCurrency())
                 .paymentMethod(order.getPaymentMethod())
+                .estimatedShipDate(estimatedShipDate)
                 .createdAt(order.getCreatedAt())
                 .updatedAt(order.getUpdatedAt())
                 .build();
@@ -430,6 +449,19 @@ public class OrderServiceImpl implements OrderService {
                 .country(order.getShippingCountry())
                 .build();
 
+        Instant paidAt = history.stream()
+                .filter(entry -> OrderStatus.PAID.name().equals(entry.getToStatus()))
+                .map(OrderStatusHistoryResponse::getChangedAt)
+                .filter(Objects::nonNull)
+                .findFirst()
+                .orElse(order.getCreatedAt());
+        LocalDate estimatedShipDate = isShipDateApplicable(order.getStatus())
+                ? shippingPolicyProperties.calculateEstimatedShipDate(paidAt)
+                : null;
+        Instant refundEligibleUntil = (REFUND_ELIGIBLE_STATUSES.contains(order.getStatus()) && paidAt != null)
+                ? paidAt.plus(refundProperties.windowDuration())
+                : null;
+
         return OrderDetailResponse.builder()
                 .orderId(order.getId())
                 .orderNumber(order.getOrderNumber())
@@ -449,10 +481,17 @@ public class OrderServiceImpl implements OrderService {
                 .items(items)
                 .statusHistory(history)
                 .notes(order.getNotes())
+                .estimatedShipDate(estimatedShipDate)
+                .refundWindowDays(refundProperties.resolvedWindowDays())
+                .refundEligibleUntil(refundEligibleUntil)
                 .dispatchedAt(order.getDispatchedAt())
                 .deliveredAt(order.getDeliveredAt())
                 .createdAt(order.getCreatedAt())
                 .updatedAt(order.getUpdatedAt())
                 .build();
+    }
+
+    private boolean isShipDateApplicable(OrderStatus status) {
+        return status != null && status != OrderStatus.CANCELLED && status != OrderStatus.REFUNDED;
     }
 }

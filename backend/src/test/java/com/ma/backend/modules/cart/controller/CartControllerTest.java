@@ -58,7 +58,10 @@ class CartControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.statusCode").value(200))
                 .andExpect(jsonPath("$.payload.totalLineItems").value(1))
-                .andExpect(jsonPath("$.payload.estimatedSubtotal").value(100.00));
+                .andExpect(jsonPath("$.payload.estimatedSubtotal").value(100.00))
+                .andExpect(jsonPath("$.payload.estimatedShippingFee").value(0.00))
+                .andExpect(jsonPath("$.payload.freeShippingThreshold").value(100.00))
+                .andExpect(jsonPath("$.payload.estimatedTotal").value(100.00));
 
         when(cartService.getCurrentCart()).thenThrow(new UnauthorizedException("Authentication is required"));
 
@@ -148,6 +151,31 @@ class CartControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.payload.selectedQuantity").value(0));
         verify(cartService).selectAllItems(false);
+
+        when(cartService.moveItemToWishlist(itemId)).thenReturn(CartResponse.builder()
+                .items(List.of())
+                .totalLineItems(0)
+                .totalQuantity(0)
+                .selectedQuantity(0)
+                .estimatedSubtotal(new BigDecimal("0.00"))
+                .estimatedShippingFee(new BigDecimal("0.00"))
+                .freeShippingThreshold(new BigDecimal("100.00"))
+                .estimatedTotal(new BigDecimal("0.00"))
+                .currency("USD")
+                .build());
+
+        mockMvc.perform(post("/api/v1/cart/items/{cartItemId}/move-to-wishlist", itemId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.totalLineItems").value(0))
+                .andExpect(jsonPath("$.payload.estimatedTotal").value(0.00));
+        verify(cartService).moveItemToWishlist(itemId);
+
+        when(cartService.moveItemToWishlist(missingId))
+                .thenThrow(new ResourceNotFoundException("Cart item not found."));
+
+        mockMvc.perform(post("/api/v1/cart/items/{cartItemId}/move-to-wishlist", missingId))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error").value("RESOURCE_NOT_FOUND"));
     }
 
     private CartResponse sampleCart(UUID itemId) {
@@ -176,6 +204,9 @@ class CartControllerTest {
                 .totalQuantity(2)
                 .selectedQuantity(2)
                 .estimatedSubtotal(new BigDecimal("100.00"))
+                .estimatedShippingFee(new BigDecimal("0.00"))
+                .freeShippingThreshold(new BigDecimal("100.00"))
+                .estimatedTotal(new BigDecimal("100.00"))
                 .currency("USD")
                 .pricingNote("Display prices only.")
                 .build();

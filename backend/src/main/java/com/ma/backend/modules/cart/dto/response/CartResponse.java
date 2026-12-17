@@ -18,6 +18,9 @@ public class CartResponse {
     private int totalQuantity;
     private int selectedQuantity;
     private BigDecimal estimatedSubtotal;
+    private BigDecimal estimatedShippingFee;
+    private BigDecimal freeShippingThreshold;
+    private BigDecimal estimatedTotal;
     private String currency;
     private String pricingNote;
 }

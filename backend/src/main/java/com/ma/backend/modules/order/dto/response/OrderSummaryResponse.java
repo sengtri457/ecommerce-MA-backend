@@ -8,6 +8,7 @@ import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.UUID;
 
 @Data
@@ -23,6 +24,7 @@ public class OrderSummaryResponse {
     private BigDecimal totalAmount;
     private String currency;
     private String paymentMethod;
+    private LocalDate estimatedShipDate;
     private Instant createdAt;
     private Instant updatedAt;
 }

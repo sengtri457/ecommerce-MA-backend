@@ -17,4 +17,9 @@ public class PublicStoreSettingsResponse {
     private String supportPhone;
     private String currency;
     private BigDecimal exchangeRateKhr;
+    private BigDecimal standardShippingFee;
+    private BigDecimal freeShippingThreshold;
+    private Integer estimatedShipBusinessDays;
+    private Integer refundWindowDays;
+    private String refundPolicySummary;
 }

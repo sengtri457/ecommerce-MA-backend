@@ -2,6 +2,7 @@ package com.ma.backend.modules.order.service.impl;
 
 import com.ma.backend.common.exception.ConflictException;
 import com.ma.backend.common.exception.ResourceNotFoundException;
+import com.ma.backend.config.ShippingPolicyProperties;
 import com.ma.backend.modules.catalog.entity.Product;
 import com.ma.backend.modules.catalog.entity.ProductVariant;
 import com.ma.backend.modules.inventory.dto.InventoryReservationSummary;
@@ -18,6 +19,7 @@ import com.ma.backend.modules.order.enums.OrderStatus;
 import com.ma.backend.modules.order.repository.OrderRepository;
 import com.ma.backend.modules.order.repository.OrderStatusHistoryRepository;
 import com.ma.backend.modules.order.service.OrderStatusTransitionPolicy;
+import com.ma.backend.modules.payment.config.RefundProperties;
 import com.ma.backend.modules.payment.entity.PaymentStatusHistory;
 import com.ma.backend.modules.payment.entity.PaymentTransaction;
 import com.ma.backend.modules.payment.enums.PaymentStatus;
@@ -43,12 +45,14 @@ import org.springframework.data.jpa.domain.Specification;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -86,10 +90,14 @@ class OrderServiceImplTest {
     @Mock
     private PromotionService promotionService;
 
+    private ShippingPolicyProperties shippingPolicyProperties;
+    private RefundProperties refundProperties;
     private OrderServiceImpl orderService;
 
     @BeforeEach
     void setUp() {
+        shippingPolicyProperties = new ShippingPolicyProperties();
+        refundProperties = new RefundProperties();
         orderService = new OrderServiceImpl(
                 orderRepository,
                 orderStatusHistoryRepository,
@@ -100,7 +108,9 @@ class OrderServiceImplTest {
                 new OrderStatusTransitionPolicy(),
                 currentUserService,
                 refundService,
-                promotionService
+                promotionService,
+                shippingPolicyProperties,
+                refundProperties
         );
     }
 
@@ -162,6 +172,9 @@ class OrderServiceImplTest {
         OrderDetailResponse cancelled = orderService.cancelCustomerOrder(orderId, note);
 
         assertEquals(OrderStatus.CANCELLED, cancelled.getStatus());
+        assertNull(cancelled.getEstimatedShipDate());
+        assertNull(cancelled.getRefundEligibleUntil());
+        assertEquals(7, cancelled.getRefundWindowDays());
         assertEquals(PaymentStatus.FAILED, pendingTx.getStatus());
         verify(inventoryReservationService).releaseByOrderId(orderId, "Changed my mind");
         ArgumentCaptor<PaymentStatusHistory> paymentHistoryCaptor = ArgumentCaptor.forClass(PaymentStatusHistory.class);
@@ -306,8 +319,47 @@ class OrderServiceImplTest {
         OrderDetailResponse refunded = orderService.refundOrder(orderId, request);
 
         assertEquals(OrderStatus.REFUNDED, refunded.getStatus());
+        assertNull(refunded.getEstimatedShipDate());
+        assertNull(refunded.getRefundEligibleUntil());
         verify(refundService).completeDirectAdminRefund(paidOrder, admin, "Damaged packaging");
         verify(orderStatusHistoryRepository).save(any(OrderStatusHistory.class));
+    }
+
+    @Test
+    void customerOrderDetailExposesShipDateAndRefundWindowBasedOnPaymentTime() {
+        UUID customerId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        User customer = user(customerId, Role.ROLE_CUSTOMER);
+        Order paidOrder = sampleOrder(orderId, customer, OrderStatus.PAID);
+        paidOrder.setCreatedAt(Instant.parse("2026-12-16T03:00:00Z"));
+
+        Instant paidTimestamp = Instant.parse("2026-12-17T03:00:00Z"); // Thu ICT -> Mon 2026-12-21
+        OrderStatusHistory paidHistory = new OrderStatusHistory();
+        paidHistory.setId(UUID.randomUUID());
+        paidHistory.setOrder(paidOrder);
+        paidHistory.setFromStatus("PAYMENT_PENDING");
+        paidHistory.setToStatus("PAID");
+        paidHistory.setChangedAt(paidTimestamp);
+
+        when(currentUserService.getUserId()).thenReturn(customerId);
+        when(userRepository.findById(customerId)).thenReturn(Optional.of(customer));
+        when(orderRepository.findByIdAndCustomerId(orderId, customerId)).thenReturn(Optional.of(paidOrder));
+        when(orderStatusHistoryRepository.findByOrderIdOrderByChangedAtDesc(orderId)).thenReturn(List.of(paidHistory));
+
+        OrderDetailResponse detail = orderService.getCustomerOrderDetail(orderId);
+        assertEquals(LocalDate.of(2026, 12, 21), detail.getEstimatedShipDate());
+        assertEquals(7, detail.getRefundWindowDays());
+        assertEquals(paidTimestamp.plus(refundProperties.windowDuration()), detail.getRefundEligibleUntil());
+
+        Order pendingOrder = sampleOrder(orderId, customer, OrderStatus.PAYMENT_PENDING);
+        pendingOrder.setCreatedAt(Instant.parse("2026-12-16T03:00:00Z"));
+        when(orderRepository.findByIdAndCustomerId(orderId, customerId)).thenReturn(Optional.of(pendingOrder));
+        when(orderStatusHistoryRepository.findByOrderIdOrderByChangedAtDesc(orderId)).thenReturn(List.of());
+
+        OrderDetailResponse pendingDetail = orderService.getCustomerOrderDetail(orderId);
+        assertEquals(LocalDate.of(2026, 12, 18), pendingDetail.getEstimatedShipDate());
+        assertEquals(7, pendingDetail.getRefundWindowDays());
+        assertNull(pendingDetail.getRefundEligibleUntil());
     }
 
     private User user(UUID id, Role role) {

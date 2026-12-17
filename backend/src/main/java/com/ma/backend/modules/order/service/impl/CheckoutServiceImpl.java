@@ -4,6 +4,7 @@ import com.ma.backend.common.exception.BadRequestException;
 import com.ma.backend.common.exception.ConflictException;
 import com.ma.backend.common.exception.ResourceNotFoundException;
 import com.ma.backend.common.exception.UnauthorizedException;
+import com.ma.backend.config.ShippingPolicyProperties;
 import com.ma.backend.modules.address.entity.UserAddress;
 import com.ma.backend.modules.address.repository.UserAddressRepository;
 import com.ma.backend.modules.cart.entity.CartItem;
@@ -28,6 +29,7 @@ import com.ma.backend.modules.order.repository.OrderRepository;
 import com.ma.backend.modules.order.repository.OrderStatusHistoryRepository;
 import com.ma.backend.modules.order.service.CheckoutService;
 import com.ma.backend.modules.payment.config.PaymentExpiryProperties;
+import com.ma.backend.modules.payment.config.RefundProperties;
 import com.ma.backend.modules.promotion.dto.AppliedPromotionResult;
 import com.ma.backend.modules.promotion.service.PromotionService;
 import com.ma.backend.modules.user.entity.User;
@@ -70,6 +72,8 @@ public class CheckoutServiceImpl implements CheckoutService {
     private final StoreSettingsService storeSettingsService;
     private final CurrentUserService currentUserService;
     private final PaymentExpiryProperties paymentExpiryProperties;
+    private final ShippingPolicyProperties shippingPolicyProperties;
+    private final RefundProperties refundProperties;
 
     @Override
     @Transactional(readOnly = true)
@@ -113,6 +117,8 @@ public class CheckoutServiceImpl implements CheckoutService {
                 .currency(DEFAULT_CURRENCY)
                 .exchangeRate(resolveExchangeRate())
                 .paymentMethod(DEFAULT_PAYMENT_METHOD)
+                .estimatedShipDate(shippingPolicyProperties.calculateEstimatedShipDate(Instant.now()))
+                .refundWindowDays(refundProperties.resolvedWindowDays())
                 .build();
     }
 
@@ -333,9 +339,7 @@ public class CheckoutServiceImpl implements CheckoutService {
                     .build());
         }
 
-        BigDecimal shippingFee = subtotal.compareTo(FREE_SHIPPING_THRESHOLD) >= 0
-                ? BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
-                : STANDARD_SHIPPING_FEE;
+        BigDecimal shippingFee = shippingPolicyProperties.calculateShippingFee(subtotal);
         BigDecimal discountAmount = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
         BigDecimal totalAmount = subtotal.add(shippingFee).subtract(discountAmount)
                 .setScale(2, RoundingMode.HALF_UP);
@@ -413,6 +417,12 @@ public class CheckoutServiceImpl implements CheckoutService {
                 .shippingAddress(addressSnapshot)
                 .items(itemResponses)
                 .notes(order.getNotes())
+                .estimatedShipDate(
+                        order.getStatus() == OrderStatus.CANCELLED || order.getStatus() == OrderStatus.REFUNDED
+                                ? null
+                                : shippingPolicyProperties.calculateEstimatedShipDate(order.getCreatedAt())
+                )
+                .refundWindowDays(refundProperties.resolvedWindowDays())
                 .createdAt(order.getCreatedAt())
                 .build();
     }

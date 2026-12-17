@@ -6,6 +6,7 @@ import com.ma.backend.modules.cart.dto.request.AddCartItemRequest;
 import com.ma.backend.modules.cart.dto.request.UpdateCartItemRequest;
 import com.ma.backend.modules.cart.dto.response.CartResponse;
 import com.ma.backend.modules.cart.service.CartService;
+import io.swagger.v3.oas.annotations.Operation;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -74,6 +75,22 @@ public class CartController {
                 ApiResponseUtil.success(
                         "Cart items selection updated successfully",
                         cartService.selectAllItems(selected)
+                )
+        );
+    }
+
+    @Operation(
+            summary = "Move a cart item to wishlist",
+            description = "Atomically adds the cart item's product to the customer's wishlist and removes the item from the shopping cart."
+    )
+    @PostMapping("/items/{cartItemId}/move-to-wishlist")
+    public ResponseEntity<SuccessResponse<CartResponse>> moveItemToWishlist(
+            @PathVariable UUID cartItemId
+    ) {
+        return ResponseEntity.ok(
+                ApiResponseUtil.success(
+                        "Cart item moved to wishlist successfully",
+                        cartService.moveItemToWishlist(cartItemId)
                 )
         );
     }

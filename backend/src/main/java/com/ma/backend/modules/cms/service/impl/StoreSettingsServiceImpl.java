@@ -1,11 +1,13 @@
 package com.ma.backend.modules.cms.service.impl;
 
+import com.ma.backend.config.ShippingPolicyProperties;
 import com.ma.backend.modules.cms.dto.request.UpdateStoreSettingsRequest;
 import com.ma.backend.modules.cms.dto.response.AdminStoreSettingsResponse;
 import com.ma.backend.modules.cms.dto.response.PublicStoreSettingsResponse;
 import com.ma.backend.modules.cms.entity.StoreSettings;
 import com.ma.backend.modules.cms.repository.StoreSettingsRepository;
 import com.ma.backend.modules.cms.service.StoreSettingsService;
+import com.ma.backend.modules.payment.config.RefundProperties;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,6 +24,8 @@ public class StoreSettingsServiceImpl implements StoreSettingsService {
     public static final BigDecimal DEFAULT_EXCHANGE_RATE_KHR = new BigDecimal("4100.00");
 
     private final StoreSettingsRepository storeSettingsRepository;
+    private final ShippingPolicyProperties shippingPolicyProperties;
+    private final RefundProperties refundProperties;
 
     @Override
     @Transactional(readOnly = true)
@@ -33,6 +37,11 @@ public class StoreSettingsServiceImpl implements StoreSettingsService {
                 .supportPhone(settings.getSupportPhone())
                 .currency(settings.getCurrency())
                 .exchangeRateKhr(settings.getExchangeRateKhr())
+                .standardShippingFee(shippingPolicyProperties.resolvedStandardFee())
+                .freeShippingThreshold(shippingPolicyProperties.resolvedFreeThreshold())
+                .estimatedShipBusinessDays(shippingPolicyProperties.resolvedEstimatedShipBusinessDays())
+                .refundWindowDays(refundProperties.resolvedWindowDays())
+                .refundPolicySummary(refundProperties.refundPolicySummary())
                 .build();
     }
 
