@@ -1,6 +1,7 @@
 package com.ma.backend.modules.recommendation.repository;
 
 import com.ma.backend.modules.recommendation.config.RecommendationCacheConfig;
+import com.ma.backend.modules.recommendation.config.RecommendationProperties;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -66,11 +67,17 @@ public class RecommendationQueryRepository {
 
     private final NamedParameterJdbcTemplate jdbcTemplate;
     private final DataSource dataSource;
+    private final RecommendationProperties properties;
     private volatile Boolean postgreSql;
 
-    public RecommendationQueryRepository(NamedParameterJdbcTemplate jdbcTemplate, DataSource dataSource) {
+    public RecommendationQueryRepository(
+            NamedParameterJdbcTemplate jdbcTemplate,
+            DataSource dataSource,
+            RecommendationProperties properties
+    ) {
         this.jdbcTemplate = jdbcTemplate;
         this.dataSource = dataSource;
+        this.properties = properties;
     }
 
     public Optional<ProductMeta> findActiveProductMeta(Integer productId) {
@@ -175,7 +182,7 @@ public class RecommendationQueryRepository {
                 .append("WHERE ").append(ELIGIBLE_PRODUCT_PREDICATE);
 
         MapSqlParameterSource params = new MapSqlParameterSource()
-                .addValue("since30d", Timestamp.from(Instant.now().minus(Duration.ofDays(30))))
+                .addValue("since30d", Timestamp.from(Instant.now().minus(Duration.ofDays(properties.getSalesWindowDays()))))
                 .addValue("limit", limit);
 
         if (departmentId != null) {
@@ -213,7 +220,7 @@ public class RecommendationQueryRepository {
                 .append("WHERE ").append(ELIGIBLE_PRODUCT_PREDICATE);
 
         MapSqlParameterSource params = new MapSqlParameterSource()
-                .addValue("since30d", Timestamp.from(Instant.now().minus(Duration.ofDays(30))))
+                .addValue("since30d", Timestamp.from(Instant.now().minus(Duration.ofDays(properties.getSalesWindowDays()))))
                 .addValue("maxCandidates", maxCandidates);
 
         if (departmentId != null) {
@@ -243,14 +250,14 @@ public class RecommendationQueryRepository {
                 JOIN subcategories s ON s.id = p.subcategory_id
                 JOIN categories c ON c.id = s.category_id
                 WHERE o.customer_id = :userId
-                  AND o.status IN ('PAID', 'DELIVERED')
+                  AND o.status IN %s
                   AND o.created_at >= :since
                   AND p.is_active = TRUE
                   AND p.deleted_at IS NULL
                 GROUP BY p.id, s.id, s.name, c.id, c.name, c.department_id, p.brand, p.base_price, p.rating, p.is_featured, p.created_at
                 ORDER BY MAX(o.created_at) DESC, p.id ASC
                 LIMIT :limit
-                """;
+                """.formatted(PAID_ORDER_STATUSES);
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("userId", userId)
                 .addValue("since", Timestamp.from(since))
@@ -390,7 +397,7 @@ public class RecommendationQueryRepository {
 
         MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("seedProductIds", seedProductIds)
-                .addValue("since30d", Timestamp.from(Instant.now().minus(Duration.ofDays(30))))
+                .addValue("since30d", Timestamp.from(Instant.now().minus(Duration.ofDays(properties.getSalesWindowDays()))))
                 .addValue("maxCandidates", maxCandidates);
         return jdbcTemplate.query(sql, params, CANDIDATE_MAPPER);
     }

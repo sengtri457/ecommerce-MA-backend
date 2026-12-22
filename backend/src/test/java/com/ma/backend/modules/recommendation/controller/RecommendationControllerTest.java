@@ -116,6 +116,9 @@ class RecommendationControllerTest {
         String twentyOneIds = csvRange(1, 21);
         mockMvc.perform(get("/api/v1/recommendations/for-you").param("recentProductIds", elevenIds))
                 .andExpect(status().isBadRequest());
+        String elevenDuplicates = "1,1,1,1,1,1,1,1,1,1,1";
+        mockMvc.perform(get("/api/v1/recommendations/for-you").param("recentProductIds", elevenDuplicates))
+                .andExpect(status().isBadRequest());
         mockMvc.perform(get("/api/v1/recommendations/for-you").param("excludeProductIds", twentyOneIds))
                 .andExpect(status().isBadRequest());
         mockMvc.perform(get("/api/v1/recommendations/cart-cross-sell").param("seedProductIds", twentyOneIds))

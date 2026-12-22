@@ -17,7 +17,6 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
-import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -164,7 +163,7 @@ public class RecommendationController {
             @Valid @RequestBody RecommendationEventRequest request,
             HttpServletRequest httpRequest
     ) {
-        recommendationEventService.recordEvent(request, extractClientIp(httpRequest));
+        recommendationEventService.recordEvent(request, httpRequest.getRemoteAddr());
         return ResponseEntity.accepted().build();
     }
 
@@ -179,6 +178,9 @@ public class RecommendationController {
             return List.of();
         }
         String[] tokens = rawCsv.split(",", -1);
+        if (tokens.length > maxSize) {
+            throw new BadRequestException(paramName + " must contain at most " + maxSize + " product IDs.");
+        }
         Set<Integer> parsed = new LinkedHashSet<>();
         for (String token : tokens) {
             String trimmed = token.trim();
@@ -200,14 +202,5 @@ public class RecommendationController {
             throw new BadRequestException(paramName + " must contain at most " + maxSize + " product IDs.");
         }
         return new ArrayList<>(parsed);
-    }
-
-    private String extractClientIp(HttpServletRequest request) {
-        String forwardedFor = request.getHeader("X-Forwarded-For");
-        if (StringUtils.hasText(forwardedFor)) {
-            int commaIdx = forwardedFor.indexOf(',');
-            return (commaIdx > 0 ? forwardedFor.substring(0, commaIdx) : forwardedFor).trim();
-        }
-        return request.getRemoteAddr();
     }
 }

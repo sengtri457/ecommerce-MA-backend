@@ -305,15 +305,24 @@ class RecommendationIntegrationTest {
         );
         createOrderWithItems(otherBuyer, "ORD-COPURCH-1", "PAID", Instant.now().minus(Duration.ofDays(3)), List.of(101, 107));
 
-        // Seed customer signals: wishlist 101, cart 102, recent paid order 103
+        // Seed customer signals: wishlist 101, multi-variant cart 102, recent in-flight PROCESSING order 103
         jdbcTemplate.update("INSERT INTO user_wishlist (user_id, product_id) VALUES (?, 101)", customerId);
         UUID variant102 = jdbcTemplate.queryForObject(
                 "SELECT id FROM product_variants WHERE sku = 'SKU-102-A'", UUID.class);
+        UUID variant102b = UUID.randomUUID();
+        jdbcTemplate.update("""
+                INSERT INTO product_variants (id, product_id, sku, color_name, color_hex, size, stock_quantity, is_active)
+                VALUES (?, 102, 'SKU-102-B', 'Ivory', '#FFFFF0', 'L', 3, TRUE)
+                """, variant102b);
         jdbcTemplate.update(
                 "INSERT INTO user_cart_items (id, user_id, variant_id, quantity, is_selected) VALUES (?, ?, ?, 1, TRUE)",
                 UUID.randomUUID(), customerId, variant102
         );
-        createOrderWithItems(customerId, "ORD-CUST-1", "DELIVERED", Instant.now().minus(Duration.ofDays(5)), List.of(103));
+        jdbcTemplate.update(
+                "INSERT INTO user_cart_items (id, user_id, variant_id, quantity, is_selected) VALUES (?, ?, ?, 1, TRUE)",
+                UUID.randomUUID(), customerId, variant102b
+        );
+        createOrderWithItems(customerId, "ORD-CUST-1", "PROCESSING", Instant.now().minus(Duration.ofDays(5)), List.of(103));
 
         // 1. PRODUCT_SIMILAR for deleted/inactive returns 404
         mockMvc.perform(get("/api/v1/recommendations/products/202/similar"))
@@ -360,11 +369,34 @@ class RecommendationIntegrationTest {
         // Verify hydration of product 101: ordered images, only active non-deleted variant, subcategory present
         JsonNode product101 = findProductNode(forYouItems, 101);
         assertNotNull(product101);
-        assertEquals("https://cdn.ma.test/101-1.jpg", product101.path("images").get(0).path("imageUrl").asText());
-        assertEquals("https://cdn.ma.test/101-2.jpg", product101.path("images").get(1).path("imageUrl").asText());
+        assertEquals("https://cdn.ma.test/101-1.jpg", product101.path("images").get(0).path("imageUrl").asString());
+        assertEquals("https://cdn.ma.test/101-2.jpg", product101.path("images").get(1).path("imageUrl").asString());
         assertEquals(1, product101.path("variants").size());
-        assertEquals("SKU-101-A", product101.path("variants").get(0).path("sku").asText());
-        assertEquals("coats", product101.path("subcategory").path("slug").asText());
+        assertEquals("SKU-101-A", product101.path("variants").get(0).path("sku").asString());
+        assertEquals("coats", product101.path("subcategory").path("slug").asString());
+
+        // 3b. In-flight PROCESSING order alone still drives HOME_FOR_YOU personalization
+        insertProduct(110, subMenJackets, "Utility Overshirt", "Nord", "135.00", "4.6", false, true, null);
+        insertVariant(110, "SKU-110-A", 4, true, null);
+        UUID processingBuyer = UUID.randomUUID();
+        String processingToken = "processing-buyer-jwt";
+        stubJwt(processingToken, processingBuyer, "processing@example.com");
+        jdbcTemplate.update(
+                "INSERT INTO users (id, email, full_name, role, is_active) VALUES (?, ?, ?, ?, ?)",
+                processingBuyer, "processing@example.com", "Processing Buyer", "ROLE_CUSTOMER", true
+        );
+        createOrderWithItems(processingBuyer, "ORD-PROC-ONLY", "PROCESSING", Instant.now().minus(Duration.ofDays(2)), List.of(109));
+        MvcResult procRes = mockMvc.perform(get("/api/v1/recommendations/for-you")
+                        .header("Authorization", "Bearer " + processingToken)
+                        .param("limit", "4"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.strategy").value("HYBRID"))
+                .andReturn();
+        List<Integer> procIds = extractProductIds(
+                objectMapper.readTree(procRes.getResponse().getContentAsString()).path("payload").path("items")
+        );
+        assertFalse(procIds.contains(109));
+        assertTrue(procIds.contains(110));
 
         // 4. Guest recentProductIds personalizes HOME_FOR_YOU
         mockMvc.perform(get("/api/v1/recommendations/for-you")

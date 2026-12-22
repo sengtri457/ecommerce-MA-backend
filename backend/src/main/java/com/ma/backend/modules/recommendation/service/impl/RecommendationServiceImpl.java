@@ -100,9 +100,13 @@ public class RecommendationServiceImpl implements RecommendationService {
             }
 
             List<CartSignalRow> cartSignals = recommendationQueryRepository.findUserCartSignals(userId);
+            Set<Integer> seenCartProducts = new HashSet<>();
             for (CartSignalRow row : cartSignals) {
-                signals.add(new WeightedSignal(row.meta(), w.getCartSignal(), SignalOrigin.CART));
-                excludeIds.add(row.meta().productId());
+                Integer cartProductId = row.meta().productId();
+                excludeIds.add(cartProductId);
+                if (seenCartProducts.size() < sourceLimit && seenCartProducts.add(cartProductId)) {
+                    signals.add(new WeightedSignal(row.meta(), w.getCartSignal(), SignalOrigin.CART));
+                }
             }
 
             List<UserSignalRow> wishlistSignals = recommendationQueryRepository
@@ -136,27 +140,35 @@ public class RecommendationServiceImpl implements RecommendationService {
             }
         }
 
-        int trendingFetchLimit = excludeIds.isEmpty()
-                ? limit
-                : Math.min(limit + excludeIds.size(), 50);
-        List<CandidateProduct> trendingCandidates = recommendationQueryRepository
-                .findTrendingCandidates(departmentId, trendingFetchLimit);
-
-        List<CandidateProduct> eligibleCandidates = signals.isEmpty()
-                ? List.of()
-                : recommendationQueryRepository.findEligibleForYouCandidates(
-                        departmentId,
-                        excludeIds,
-                        properties.getCandidatePoolLimit()
-                );
-
-        ScoringResult result = scoringEngine.scoreForYou(
-                signals,
-                eligibleCandidates,
-                trendingCandidates,
-                excludeIds,
-                limit
-        );
+        ScoringResult result;
+        if (signals.isEmpty()) {
+            int trendingFetchLimit = excludeIds.isEmpty()
+                    ? limit
+                    : Math.min(limit + excludeIds.size(), 50);
+            List<CandidateProduct> trendingCandidates = recommendationQueryRepository
+                    .findTrendingCandidates(departmentId, trendingFetchLimit);
+            result = scoringEngine.scoreForYou(
+                    signals,
+                    List.of(),
+                    trendingCandidates,
+                    excludeIds,
+                    limit
+            );
+        } else {
+            List<CandidateProduct> eligibleCandidates = recommendationQueryRepository
+                    .findEligibleForYouCandidates(
+                            departmentId,
+                            excludeIds,
+                            properties.getCandidatePoolLimit()
+                    );
+            result = scoringEngine.scoreForYou(
+                    signals,
+                    eligibleCandidates,
+                    eligibleCandidates,
+                    excludeIds,
+                    limit
+            );
+        }
         return hydrateFeed(RecommendationSurface.HOME_FOR_YOU, result);
     }
 
