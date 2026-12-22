@@ -128,6 +128,8 @@ class StorefrontAndAdminJourneyIntegrationTest {
 
     @AfterEach
     void tearDown() {
+        jdbcTemplate.execute("DROP TABLE IF EXISTS recommendation_events");
+        jdbcTemplate.execute("DROP TABLE IF EXISTS user_product_views");
         jdbcTemplate.execute("DROP TABLE IF EXISTS store_settings");
         jdbcTemplate.execute("DROP TABLE IF EXISTS home_banners");
         jdbcTemplate.execute("DROP TABLE IF EXISTS refund_requests");

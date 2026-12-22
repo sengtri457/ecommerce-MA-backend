@@ -58,6 +58,8 @@ public class SecurityConfig {
                         .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/v1/catalog/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/storefront/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/recommendations/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/recommendations/events").permitAll()
                         .anyRequest().authenticated()
                 )
                 .exceptionHandling(exception -> exception

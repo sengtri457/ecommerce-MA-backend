@@ -19,6 +19,7 @@ import com.ma.backend.modules.payment.controller.CustomerRefundController;
 import com.ma.backend.modules.payment.controller.PaymentController;
 import com.ma.backend.modules.promotion.controller.AdminPromotionController;
 import com.ma.backend.modules.promotion.controller.PromotionController;
+import com.ma.backend.modules.recommendation.controller.RecommendationController;
 import com.ma.backend.modules.review.controller.AdminReviewController;
 import com.ma.backend.modules.review.controller.CustomerReviewController;
 import com.ma.backend.modules.review.controller.PublicReviewController;
@@ -74,7 +75,8 @@ class ApiContractDocumentationTest {
             PromotionController.class,
             PublicStorefrontController.class,
             AdminBannerController.class,
-            AdminStoreSettingsController.class
+            AdminStoreSettingsController.class,
+            RecommendationController.class
     );
 
     private static final Pattern IMPLEMENTED_ROW_PATTERN = Pattern.compile(

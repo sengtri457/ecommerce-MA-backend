@@ -1,3 +1,5 @@
+DROP TABLE IF EXISTS recommendation_events;
+DROP TABLE IF EXISTS user_product_views;
 DROP TABLE IF EXISTS store_settings;
 DROP TABLE IF EXISTS home_banners;
 DROP TABLE IF EXISTS refund_requests;
@@ -330,3 +332,28 @@ CREATE TABLE store_settings (
 
 INSERT INTO store_settings (id, store_name, support_email, support_phone, currency, exchange_rate_khr, auto_assign_couriers)
 VALUES ('00000000-0000-0000-0000-000000000001', 'MA Atelier', 'contact@ma-atelier.com', '+855 23 999 888', 'USD', 4100.00, TRUE);
+
+CREATE TABLE user_product_views (
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    product_id INT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+    view_count INT NOT NULL DEFAULT 1,
+    last_viewed_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, product_id),
+    CONSTRAINT chk_user_product_views_count_positive CHECK (view_count >= 1)
+);
+
+CREATE TABLE recommendation_events (
+    id UUID PRIMARY KEY,
+    user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+    session_key VARCHAR(64),
+    surface VARCHAR(32) NOT NULL,
+    event_type VARCHAR(32) NOT NULL,
+    product_id INT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+    source_product_id INT REFERENCES products(id) ON DELETE SET NULL,
+    strategy VARCHAR(32) NOT NULL,
+    position SMALLINT,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT chk_rec_events_surface CHECK (surface IN ('HOME_FOR_YOU', 'PRODUCT_SIMILAR', 'BAG_CROSS_SELL')),
+    CONSTRAINT chk_rec_events_type CHECK (event_type IN ('IMPRESSION', 'CLICK', 'ADD_TO_BAG')),
+    CONSTRAINT chk_rec_events_position_non_negative CHECK (position IS NULL OR position >= 0)
+);
