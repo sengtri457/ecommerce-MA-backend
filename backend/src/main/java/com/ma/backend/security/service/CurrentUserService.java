@@ -8,6 +8,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.stereotype.Service;
 
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -23,6 +24,22 @@ public class CurrentUserService {
             return UUID.fromString(principalName);
         } catch (IllegalArgumentException | NullPointerException ex) {
             throw new UnauthorizedException("Authenticated principal does not carry a valid user UUID");
+        }
+    }
+
+    public Optional<UUID> getOptionalUserId() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !authentication.isAuthenticated()
+                || authentication instanceof AnonymousAuthenticationToken) {
+            return Optional.empty();
+        }
+        String principalName = (authentication instanceof JwtAuthenticationToken jwtAuth)
+                ? jwtAuth.getName()
+                : authentication.getName();
+        try {
+            return Optional.of(UUID.fromString(principalName));
+        } catch (IllegalArgumentException | NullPointerException ex) {
+            return Optional.empty();
         }
     }
 

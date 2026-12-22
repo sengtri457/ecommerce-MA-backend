@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -23,6 +24,15 @@ public interface ProductRepository
     AND p.deletedAt IS NULL
     """)
     Optional<Product> findProductDetail(Integer id);
+
+    @Query("""
+            SELECT p FROM Product p
+            JOIN FETCH p.subcategory
+            WHERE p.id IN :ids
+              AND p.isActive = true
+              AND p.deletedAt IS NULL
+            """)
+    List<Product> findActiveWithSubcategoryByIdIn(@Param("ids") Collection<Integer> ids);
 
     Page<Product> findByDeletedAtIsNotNull(Pageable pageable);
 

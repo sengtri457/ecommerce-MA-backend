@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -21,6 +22,10 @@ public interface ProductVariantRepository extends
 
     List<ProductVariant> findByProductIdAndIsActiveTrueAndDeletedAtIsNull(
             Integer productId
+    );
+
+    List<ProductVariant> findByProductIdInAndIsActiveTrueAndDeletedAtIsNullOrderByProductIdAscCreatedAtAsc(
+            Collection<Integer> productIds
     );
 
     Optional<ProductVariant> findByIdAndDeletedAtIsNull(UUID id);

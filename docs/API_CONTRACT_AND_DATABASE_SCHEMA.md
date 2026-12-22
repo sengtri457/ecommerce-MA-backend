@@ -434,6 +434,18 @@ Example `POST /api/v1/address` request (`AddressRequest`):
 | `GET` | `/api/v1/admin/settings` | — | `200 OK` (`SuccessResponse<AdminStoreSettingsResponse>`) | Implemented |
 | `PUT` | `/api/v1/admin/settings` | — | `UpdateStoreSettingsRequest` -> `200 OK` (`SuccessResponse<AdminStoreSettingsResponse>`) | Implemented |
 
+### 2.26 Smart Recommendations (`RecommendationController`) — Optional Auth (Except `POST /views`)
+
+All `GET` endpoints enforce active, non-deleted, in-stock product eligibility and reuse `ProductResponse` inside `SuccessResponse<RecommendationFeedResponse>`. `POST /api/v1/recommendations/views` requires an authenticated UUID principal; read and event endpoints work for both guests and authenticated users via `CurrentUserService.getOptionalUserId()`.
+
+| Method | Path | ID Type | Request / Response | Status |
+|---|---|---|---|---|
+| `GET` | `/api/v1/recommendations/for-you` | — | `limit` (1–20, default `8`), optional `departmentId`, `recentProductIds` (CSV, max `10`), `excludeProductIds` (CSV, max `20`) -> `200 OK` (`SuccessResponse<RecommendationFeedResponse>`) | Implemented |
+| `GET` | `/api/v1/recommendations/products/{productId}/similar` | `Integer` | `limit` (1–20, default `6`) -> `200 OK` (`SuccessResponse<RecommendationFeedResponse>`), `404` if missing/inactive/deleted | Implemented |
+| `GET` | `/api/v1/recommendations/cart-cross-sell` | — | `limit` (1–20, default `6`), optional `seedProductIds` (CSV, max `20`) -> `200 OK` (`SuccessResponse<RecommendationFeedResponse>`) | Implemented |
+| `POST` | `/api/v1/recommendations/views` | — | Authenticated `RecordProductViewRequest` (`productId`) -> `204 No Content` | Implemented |
+| `POST` | `/api/v1/recommendations/events` | — | `RecommendationEventRequest` (`surface`, `eventType`, `productId`, optional `sourceProductId`, `strategy`, optional `position`, optional `sessionKey`) -> `202 Accepted` | Implemented |
+
 ---
 
 ## 3. Planned Endpoints (Not Yet Implemented)

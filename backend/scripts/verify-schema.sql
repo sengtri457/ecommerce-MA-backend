@@ -21,7 +21,8 @@ BEGIN
         'warehouses', 'promotions', 'orders', 'order_items', 'order_status_history',
         'delivery_tracking_logs', 'home_banners', 'store_settings', 'api_keys',
         'webhook_subscriptions', 'promotion_usages', 'inventory_reservations',
-        'payment_transactions', 'payment_status_history', 'refund_requests'
+        'payment_transactions', 'payment_status_history', 'refund_requests',
+        'user_product_views', 'recommendation_events'
     ] LOOP
         IF NOT EXISTS (
             SELECT 1 FROM pg_class c
@@ -49,7 +50,9 @@ BEGIN
         'uq_payment_tx_active_pending_order', 'uq_payment_tx_provider_tx_id',
         'idx_payment_tx_pending_expiry', 'uq_refund_req_active_order',
         'uq_refund_req_customer_idempotency', 'uq_refund_req_payout_ref',
-        'idx_orders_status_created_at', 'idx_refund_req_status_completed_at'
+        'idx_orders_status_created_at', 'idx_refund_req_status_completed_at',
+        'idx_user_product_views_user_recent', 'idx_rec_events_surface_type_created',
+        'idx_rec_events_product_created'
     ] LOOP
         IF NOT EXISTS (
             SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND indexname = expected_index
@@ -66,7 +69,9 @@ BEGIN
         'uq_inventory_res_key_variant', 'chk_payment_tx_amount_positive',
         'chk_payment_tx_status_valid', 'chk_payment_tx_currency_valid',
         'chk_refund_req_amount_positive', 'chk_refund_req_currency_valid',
-        'chk_refund_req_status_valid'
+        'chk_refund_req_status_valid', 'chk_user_product_views_count_positive',
+        'chk_rec_events_surface', 'chk_rec_events_type',
+        'chk_rec_events_position_non_negative'
     ] LOOP
         IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = expected_constraint) THEN
             RAISE EXCEPTION 'Missing expected constraint: %', expected_constraint;

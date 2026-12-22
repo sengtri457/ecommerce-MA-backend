@@ -19,6 +19,8 @@ import com.ma.backend.modules.payment.entity.PaymentTransaction;
 import com.ma.backend.modules.payment.entity.RefundRequest;
 import com.ma.backend.modules.promotion.entity.Promotion;
 import com.ma.backend.modules.promotion.entity.PromotionUsage;
+import com.ma.backend.modules.recommendation.entity.RecommendationEvent;
+import com.ma.backend.modules.recommendation.entity.UserProductView;
 import com.ma.backend.modules.review.entity.ProductReview;
 import com.ma.backend.modules.user.entity.User;
 import com.ma.backend.modules.wishlist.entity.WishlistItem;
@@ -84,7 +86,9 @@ class FlywayMigrationVerificationTest {
             ProductImage.class,
             ProductVariant.class,
             HomeBanner.class,
-            StoreSettings.class
+            StoreSettings.class,
+            UserProductView.class,
+            RecommendationEvent.class
     );
 
     @Test
@@ -101,6 +105,7 @@ class FlywayMigrationVerificationTest {
         assertTrue(migrations.containsKey("V1_7__retire_legacy_khqr_expiry_function.sql"));
         assertTrue(migrations.containsKey("V1_8__refund_requests_and_payment_refund_status.sql"));
         assertTrue(migrations.containsKey("V1_9__analytics_reporting_indexes.sql"));
+        assertTrue(migrations.containsKey("V1_10__recommendations_and_events.sql"));
 
         List<MigrationVersion> versions = new ArrayList<>();
         Set<MigrationVersion> seen = new HashSet<>();
@@ -251,6 +256,30 @@ class FlywayMigrationVerificationTest {
         assertNotNull(v19);
         assertTrue(v19.contains("idx_orders_status_created_at"));
         assertTrue(v19.contains("idx_refund_req_status_completed_at"));
+    }
+
+    @Test
+    void v110MigrationAddsRecommendationTablesConstraintsIndexesAndRls() throws IOException {
+        String v110 = loadMigrations().get("V1_10__recommendations_and_events.sql");
+        assertNotNull(v110);
+        List<String> expectedTokens = List.of(
+                "CREATE TABLE IF NOT EXISTS user_product_views",
+                "CREATE TABLE IF NOT EXISTS recommendation_events",
+                "chk_user_product_views_count_positive",
+                "chk_rec_events_surface",
+                "chk_rec_events_type",
+                "chk_rec_events_position_non_negative",
+                "idx_user_product_views_user_recent",
+                "idx_rec_events_surface_type_created",
+                "idx_rec_events_product_created",
+                "REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE user_product_views, recommendation_events FROM anon",
+                "REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE user_product_views, recommendation_events FROM authenticated",
+                "ALTER TABLE user_product_views ENABLE ROW LEVEL SECURITY",
+                "ALTER TABLE recommendation_events ENABLE ROW LEVEL SECURITY"
+        );
+        for (String token : expectedTokens) {
+            assertTrue(v110.contains(token), "V1_10 missing expected token: " + token);
+        }
     }
 
     @Test
