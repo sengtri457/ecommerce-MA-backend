@@ -48,6 +48,15 @@ public class StoreSettings {
     @Column(name = "auto_assign_couriers", nullable = false)
     private boolean autoAssignCouriers = true;
 
+    @Column(name = "bakong_khqr_enabled", nullable = false)
+    private boolean bakongKhqrEnabled = true;
+
+    @Column(name = "cash_on_delivery_enabled", nullable = false)
+    private boolean cashOnDeliveryEnabled = true;
+
+    @Column(name = "default_payment_method", nullable = false, length = 50)
+    private String defaultPaymentMethod = "BAKONG_KHQR";
+
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 

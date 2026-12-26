@@ -216,13 +216,13 @@ CREATE TABLE payment_transactions (
     amount DECIMAL(10, 2) NOT NULL,
     currency VARCHAR(3) NOT NULL,
     exchange_rate DECIMAL(8, 2) NOT NULL,
-    merchant_account_id VARCHAR(100) NOT NULL,
+    merchant_account_id VARCHAR(100),
     bill_number VARCHAR(32) NOT NULL,
-    khqr_payload TEXT NOT NULL,
-    khqr_md5 VARCHAR(32) NOT NULL UNIQUE,
+    khqr_payload TEXT,
+    khqr_md5 VARCHAR(32) UNIQUE,
     khqr_deep_link TEXT,
     provider_transaction_id VARCHAR(128),
-    expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    expires_at TIMESTAMP WITH TIME ZONE,
     verified_at TIMESTAMP WITH TIME ZONE,
     failed_at TIMESTAMP WITH TIME ZONE,
     failure_reason VARCHAR(255),
@@ -327,6 +327,9 @@ CREATE TABLE store_settings (
     exchange_rate_khr DECIMAL(8, 2) NOT NULL DEFAULT 4100.00,
     vat_number VARCHAR(50),
     auto_assign_couriers BOOLEAN NOT NULL DEFAULT TRUE,
+    bakong_khqr_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    cash_on_delivery_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    default_payment_method VARCHAR(50) NOT NULL DEFAULT 'BAKONG_KHQR',
     updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 

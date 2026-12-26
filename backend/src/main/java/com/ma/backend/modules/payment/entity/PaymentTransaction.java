@@ -54,16 +54,16 @@ public class PaymentTransaction {
     @Column(name = "exchange_rate", nullable = false, precision = 8, scale = 2)
     private BigDecimal exchangeRate;
 
-    @Column(name = "merchant_account_id", nullable = false, length = 100)
+    @Column(name = "merchant_account_id", length = 100)
     private String merchantAccountId;
 
     @Column(name = "bill_number", nullable = false, length = 32)
     private String billNumber;
 
-    @Column(name = "khqr_payload", nullable = false, columnDefinition = "TEXT")
+    @Column(name = "khqr_payload", columnDefinition = "TEXT")
     private String khqrPayload;
 
-    @Column(name = "khqr_md5", nullable = false, unique = true, length = 32)
+    @Column(name = "khqr_md5", unique = true, length = 32)
     private String khqrMd5;
 
     @Column(name = "khqr_deep_link", columnDefinition = "TEXT")
@@ -72,7 +72,7 @@ public class PaymentTransaction {
     @Column(name = "provider_transaction_id", length = 128)
     private String providerTransactionId;
 
-    @Column(name = "expires_at", nullable = false)
+    @Column(name = "expires_at")
     private Instant expiresAt;
 
     @Column(name = "verified_at")
