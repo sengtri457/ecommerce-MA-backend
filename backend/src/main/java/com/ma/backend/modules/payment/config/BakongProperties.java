@@ -21,6 +21,9 @@ public class BakongProperties {
         private String token = "";
         private int connectTimeoutMs = 5000;
         private int readTimeoutMs = 10000;
+        private String userAgent = "Mozilla/5.0 (compatible; MA-Ecommerce-Backend/1.0)";
+        private int maxRetries = 1;
+        private long retryBackoffMs = 500;
     }
 
     @Getter
