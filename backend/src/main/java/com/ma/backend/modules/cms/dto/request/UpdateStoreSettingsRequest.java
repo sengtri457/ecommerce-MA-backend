@@ -47,4 +47,10 @@ public class UpdateStoreSettingsRequest {
 
     @NotNull(message = "autoAssignCouriers setting is required")
     private Boolean autoAssignCouriers;
+
+    private Boolean bakongKhqrEnabled;
+
+    private Boolean cashOnDeliveryEnabled;
+
+    private String defaultPaymentMethod;
 }

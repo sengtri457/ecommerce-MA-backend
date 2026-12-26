@@ -7,6 +7,7 @@ import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 @Data
@@ -22,5 +23,9 @@ public class AdminStoreSettingsResponse {
     private BigDecimal exchangeRateKhr;
     private String vatNumber;
     private boolean autoAssignCouriers;
+    private boolean bakongKhqrEnabled;
+    private boolean cashOnDeliveryEnabled;
+    private String defaultPaymentMethod;
+    private List<PaymentMethodOptionResponse> availablePaymentMethods;
     private Instant updatedAt;
 }
