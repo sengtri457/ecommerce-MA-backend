@@ -1,5 +1,6 @@
 package com.ma.backend.modules.order.dto.response;
 
+import com.ma.backend.modules.cms.dto.response.PaymentMethodOptionResponse;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -25,6 +26,7 @@ public class CheckoutPreviewResponse {
     private String currency;
     private BigDecimal exchangeRate;
     private String paymentMethod;
+    private List<PaymentMethodOptionResponse> availablePaymentMethods;
     private LocalDate estimatedShipDate;
     private Integer refundWindowDays;
 }
