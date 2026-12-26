@@ -87,9 +87,9 @@ cd backend
 | `BAKONG_API_BASE_URL` | All | `https://api-bakong.nbc.gov.kh` | NBC Bakong Open API base URL |
 | `BAKONG_API_TOKEN` | `supabase` / Live | *(optional secret)* | Bearer token for `check_transaction_by_md5` |
 | `BAKONG_MERCHANT_ACCOUNT_ID` | All | `ma_atelier@bkrt` | Merchant Bakong account ID for KHQR |
-| `BAKONG_KHQR_EXPIRY_MINUTES` | All | `15` | Dynamic KHQR validity duration (minutes) |
+| `BAKONG_KHQR_EXPIRY_MINUTES` | All | `5` | Dynamic KHQR validity duration (minutes) |
 | `PAYMENT_EXPIRY_WORKER_ENABLED` | All | `true` (`false` in `test`) | Enables scheduled unpaid-order expiry worker |
-| `PAYMENT_EXPIRY_MINUTES` | All | `15` | Order & reservation expiry TTL (minutes) |
+| `PAYMENT_EXPIRY_MINUTES` | All | `5` | Order & reservation expiry TTL (minutes) |
 | `PAYMENT_EXPIRY_GRACE_SECONDS` | All | `30` | Grace window past expiry before auto-cancel |
 | `PAYMENT_EXPIRY_POLL_INTERVAL_MS` | All | `60000` | Delay between worker sweeps (ms) |
 | `REFUND_WINDOW_DAYS` | All | `7` | Customer refund eligibility window after payment (days) |

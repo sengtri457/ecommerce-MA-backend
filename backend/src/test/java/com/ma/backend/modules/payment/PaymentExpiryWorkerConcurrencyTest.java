@@ -1,8 +1,12 @@
 package com.ma.backend.modules.payment;
 
+import com.ma.backend.common.exception.PaymentProviderException;
 import com.ma.backend.modules.inventory.dto.ReservationItemCommand;
 import com.ma.backend.modules.inventory.service.InventoryReservationService;
+import com.ma.backend.modules.payment.client.BakongApiClient;
+import com.ma.backend.modules.payment.client.BakongTransactionCheckResult;
 import com.ma.backend.modules.payment.dto.PaymentExpiryRunSummary;
+import com.ma.backend.modules.payment.service.BakongPaymentService;
 import com.ma.backend.modules.payment.service.PaymentExpiryService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -13,8 +17,10 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import javax.sql.DataSource;
+import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
@@ -29,6 +35,9 @@ import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -46,6 +55,12 @@ class PaymentExpiryWorkerConcurrencyTest {
     @Autowired
     private PaymentExpiryService paymentExpiryService;
 
+    @Autowired
+    private BakongPaymentService bakongPaymentService;
+
+    @MockitoBean
+    private BakongApiClient bakongApiClient;
+
     private UUID userId;
     private UUID variantId;
 
@@ -55,6 +70,7 @@ class PaymentExpiryWorkerConcurrencyTest {
                 new ClassPathResource("sql/payment-expiry-schema.sql")
         );
         populator.execute(dataSource);
+        doReturn(notFound()).when(bakongApiClient).checkTransactionByMd5(any());
 
         userId = UUID.randomUUID();
         UUID deptId = UUID.randomUUID();
@@ -226,6 +242,111 @@ class PaymentExpiryWorkerConcurrencyTest {
         assertEquals(1, firstRun.ordersExpired());
         assertEquals(0, secondRun.ordersExpired());
         assertEquals(10, currentStock());
+    }
+
+    @Test
+    void latePaymentConfirmedByBakongPaysTheOrderInsteadOfExpiringIt() {
+        UUID orderId = overdueOrderWithReservation("MA-LATE-1005");
+        doReturn(paid("100.00")).when(bakongApiClient).checkTransactionByMd5(any());
+
+        PaymentExpiryRunSummary summary = paymentExpiryService.processExpiredOrders(Instant.now());
+
+        assertEquals(0, summary.ordersExpired());
+        assertEquals("PAID", orderStatus(orderId));
+        assertEquals("PAID", paymentStatus(orderId));
+        assertEquals("CONSUMED", reservationStatus(orderId));
+        assertEquals(7, currentStock());
+    }
+
+    @Test
+    void orderWaitsWhileBakongIsDownAndIsPaidOnceItRecovers() {
+        UUID orderId = overdueOrderWithReservation("MA-DOWN-1006");
+        doThrow(new PaymentProviderException("Bakong down")).when(bakongApiClient).checkTransactionByMd5(any());
+
+        assertEquals(0, paymentExpiryService.processExpiredOrders(Instant.now()).ordersExpired());
+        assertEquals("PAYMENT_PENDING", orderStatus(orderId));
+        assertEquals("PENDING", paymentStatus(orderId));
+        assertEquals("ACTIVE", reservationStatus(orderId));
+        assertEquals(7, currentStock());
+
+        doReturn(paid("100.00")).when(bakongApiClient).checkTransactionByMd5(any());
+        paymentExpiryService.processExpiredOrders(Instant.now());
+
+        assertEquals("PAID", orderStatus(orderId));
+        assertEquals("CONSUMED", reservationStatus(orderId));
+    }
+
+    @Test
+    void wrongAmountIsRecordedAsFailedAndTheOrderStillExpires() {
+        UUID orderId = overdueOrderWithReservation("MA-WRONG-1007");
+        doReturn(paid("1.00")).when(bakongApiClient).checkTransactionByMd5(any());
+
+        assertEquals(1, paymentExpiryService.processExpiredOrders(Instant.now()).ordersExpired());
+
+        assertEquals("CANCELLED", orderStatus(orderId));
+        assertEquals("FAILED", paymentStatus(orderId));
+        assertEquals(10, currentStock());
+    }
+
+    @Test
+    void adminRecheckRecordsPaymentFoundAfterTheOrderWasCancelled() {
+        UUID orderId = overdueOrderWithReservation("MA-ADMIN-1008");
+        paymentExpiryService.processExpiredOrders(Instant.now());
+        assertEquals("CANCELLED", orderStatus(orderId));
+        assertEquals("EXPIRED", paymentStatus(orderId));
+
+        doReturn(paid("100.00")).when(bakongApiClient).checkTransactionByMd5(any());
+        bakongPaymentService.reconcileAdminPayment(orderId);
+
+        assertEquals("PAID", paymentStatus(orderId));
+        assertEquals("CANCELLED", orderStatus(orderId));
+        assertEquals(10, currentStock());
+    }
+
+    private UUID overdueOrderWithReservation(String orderNumber) {
+        UUID orderId = UUID.randomUUID();
+        Instant expiredAt = Instant.now().minusSeconds(120);
+        insertOrder(orderId, orderNumber, "PAYMENT_PENDING", expiredAt);
+        insertPayment(UUID.randomUUID(), orderId, "PENDING", expiredAt);
+        reservationService.reserveStock(
+                "res-" + orderNumber,
+                userId,
+                orderId,
+                List.of(new ReservationItemCommand(variantId, 3)),
+                Duration.ofMinutes(15)
+        );
+        jdbcTemplate.update(
+                "UPDATE inventory_reservations SET expires_at = ? WHERE order_id = ?",
+                Timestamp.from(expiredAt),
+                orderId
+        );
+        return orderId;
+    }
+
+    private static BakongTransactionCheckResult notFound() {
+        return new BakongTransactionCheckResult(
+                BakongTransactionCheckResult.Outcome.NOT_FOUND, 1, "Not found",
+                null, null, null, null, null, null, null, null
+        );
+    }
+
+    private static BakongTransactionCheckResult paid(String amount) {
+        return new BakongTransactionCheckResult(
+                BakongTransactionCheckResult.Outcome.PAID, 0, "Success", "tx-late-1",
+                "dara@aclb", "ma_atelier@bkrt", "USD", new BigDecimal(amount), null, 1L, 2L
+        );
+    }
+
+    private String orderStatus(UUID orderId) {
+        return jdbcTemplate.queryForObject("SELECT status FROM orders WHERE id = ?", String.class, orderId);
+    }
+
+    private String paymentStatus(UUID orderId) {
+        return jdbcTemplate.queryForObject("SELECT status FROM payment_transactions WHERE order_id = ?", String.class, orderId);
+    }
+
+    private String reservationStatus(UUID orderId) {
+        return jdbcTemplate.queryForObject("SELECT status FROM inventory_reservations WHERE order_id = ?", String.class, orderId);
     }
 
     private void insertOrder(UUID orderId, String orderNumber, String status, Instant khqrExpiresAt) {

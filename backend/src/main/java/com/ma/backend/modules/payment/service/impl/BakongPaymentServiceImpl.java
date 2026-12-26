@@ -183,12 +183,7 @@ public class BakongPaymentServiceImpl implements BakongPaymentService {
             throw new ResourceNotFoundException("Order not found.");
         }
 
-        PaymentTransaction latest = latestLockedPayment(order.getId());
-        Instant now = Instant.now();
-        if (latest.getStatus() == PaymentStatus.PENDING && !latest.getExpiresAt().isAfter(now)) {
-            expireStalePendingTransaction(latest, now, "STATUS_CHECK", "KHQR payment expired");
-        }
-        return toPaymentResponse(latest, order.getStatus());
+        return toPaymentResponse(latestLockedPayment(order.getId()), order.getStatus());
     }
 
     @Override
@@ -262,11 +257,22 @@ public class BakongPaymentServiceImpl implements BakongPaymentService {
         return toAdminDetailResponse(outcome.payment(), outcome.orderStatus());
     }
 
+    @Override
+    @Transactional(noRollbackFor = PaymentVerificationMismatchException.class)
+    public boolean confirmPaidBeforeExpiry(UUID orderId) {
+        // Without a token Bakong can never answer, and waiting would hold the stock forever.
+        if (!StringUtils.hasText(bakongProperties.getApi().getToken())) {
+            log.warn("Bakong token is not configured; orderId={} expires without a payment check", orderId);
+            return false;
+        }
+        return verifyPaymentInternal(orderId, null, "EXPIRY_WORKER", true).payment().getStatus() == PaymentStatus.PAID;
+    }
+
     private VerificationOutcome verifyPaymentInternal(
             UUID orderId,
             UUID expectedCustomerId,
             String source,
-            boolean allowExpiredAdminReconcile
+            boolean recheckClosedPayment
     ) {
         Order order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new ResourceNotFoundException("Order not found."));
@@ -279,32 +285,25 @@ public class BakongPaymentServiceImpl implements BakongPaymentService {
         if (payment.getStatus() == PaymentStatus.PAID) {
             return new VerificationOutcome(payment, order.getStatus());
         }
-        if (payment.getStatus() == PaymentStatus.EXPIRED
-                || (payment.getStatus() == PaymentStatus.FAILED && !allowExpiredAdminReconcile)) {
+        if (payment.getStatus() != PaymentStatus.PENDING && !recheckClosedPayment) {
             return new VerificationOutcome(payment, order.getStatus());
         }
 
         Instant now = Instant.now();
-        if (order.getStatus() != OrderStatus.PAYMENT_PENDING) {
-            if (order.getStatus() == OrderStatus.CANCELLED && payment.getStatus() == PaymentStatus.PENDING) {
-                if (!payment.getExpiresAt().isAfter(now)) {
-                    expireStalePendingTransaction(payment, now, source, "Order was already cancelled");
-                } else {
-                    markFailed(payment, PaymentStatus.PENDING, now, source, "Order was already cancelled", null);
-                }
-                return new VerificationOutcome(payment, order.getStatus());
-            }
+        boolean orderCancelled = order.getStatus() == OrderStatus.CANCELLED;
+        if (order.getStatus() != OrderStatus.PAYMENT_PENDING && !orderCancelled) {
             throw new ConflictException("Order is not awaiting payment.");
-        }
-
-        if (payment.getStatus() == PaymentStatus.PENDING && !payment.getExpiresAt().isAfter(now)
-                && !allowExpiredAdminReconcile) {
-            expireStalePendingTransaction(payment, now, source, "KHQR payment expired");
-            return new VerificationOutcome(payment, order.getStatus());
         }
 
         BakongTransactionCheckResult result = bakongApiClient.checkTransactionByMd5(payment.getKhqrMd5());
         if (result.outcome() == BakongTransactionCheckResult.Outcome.NOT_FOUND) {
+            if (payment.getStatus() == PaymentStatus.PENDING) {
+                if (!payment.getExpiresAt().isAfter(now)) {
+                    expireStalePendingTransaction(payment, now, source, "KHQR payment expired");
+                } else if (orderCancelled) {
+                    markFailed(payment, PaymentStatus.PENDING, now, source, "Order was already cancelled", null);
+                }
+            }
             return new VerificationOutcome(payment, order.getStatus());
         }
 
@@ -334,7 +333,15 @@ public class BakongPaymentServiceImpl implements BakongPaymentService {
         payment.setRedactedProviderMetadata(redactedJson);
         PaymentTransaction saved = paymentTransactionRepository.save(payment);
         recordHistory(saved, previousStatus.name(), PaymentStatus.PAID.name(), source,
-                "Verified via Bakong check_transaction_by_md5");
+                orderCancelled
+                        ? "Paid, but the order was already cancelled: refund the customer manually"
+                        : "Verified via Bakong check_transaction_by_md5");
+
+        // The stock is already back on sale, so a cancelled order must not be revived.
+        if (orderCancelled) {
+            log.warn("Payment confirmed for cancelled orderId={}; manual refund needed", order.getId());
+            return new VerificationOutcome(saved, order.getStatus());
+        }
 
         OrderDetailResponse updatedOrder = orderService.markOrderPaid(
                 order.getId(),

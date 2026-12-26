@@ -6,10 +6,12 @@
 |---|---|---|
 | `PENDING` | Dynamic EMVCo KHQR payload generated for a `PAYMENT_PENDING` order | `PAID`, `FAILED`, `EXPIRED` |
 | `PAID` | Authoritatively verified via NBC Bakong Open API (`check_transaction_by_md5`) | *(terminal)* |
-| `FAILED` | Provider returned `FAILED` (`responseCode = 3`), order cancelled, or verification mismatch occurred | *(admin reconcile may retry if order still `PAYMENT_PENDING`)* |
-| `EXPIRED` | Payment window elapsed without confirmation | *(admin reconcile may verify if paid prior to cancellation)* |
+| `FAILED` | Provider returned `FAILED` (`responseCode = 3`), order cancelled, or verification mismatch occurred | *(admin reconcile may ask Bakong again, also after the order is `CANCELLED`)* |
+| `EXPIRED` | Payment window elapsed and Bakong reported no payment | *(admin reconcile may ask Bakong again, also after the order is `CANCELLED`)* |
 
-Every state transition writes an immutable audit entry in `payment_status_history` recording `from_status`, `to_status`, `source` (`INITIATE`, `STATUS_CHECK`, `CUSTOMER_VERIFY`, `ADMIN_RECONCILE`), `note`, and `changed_at`.
+Every state transition writes an immutable audit entry in `payment_status_history` recording `from_status`, `to_status`, `source` (`INITIATE`, `CUSTOMER_VERIFY`, `ADMIN_RECONCILE`, `EXPIRY_WORKER`), `note`, and `changed_at`.
+
+When a payment is confirmed after its order was `CANCELLED`, the payment becomes `PAID` but the order stays `CANCELLED`, because its stock is already back on sale. The history note says to refund the customer manually.
 
 ## 2. Dynamic EMVCo KHQR Generation (`EmvKhqrPayloadGenerator`)
 
@@ -46,5 +48,5 @@ Every state transition writes an immutable audit entry in `payment_status_histor
 | `BAKONG_MERCHANT_CITY` | `bakong.khqr.merchant-city` | `Phnom Penh` | Merchant city (Tag 60) |
 | `BAKONG_MERCHANT_ID` | `bakong.khqr.merchant-id` | *(empty)* | Merchant ID for `MERCHANT` accounts |
 | `BAKONG_ACQUIRING_BANK` | `bakong.khqr.acquiring-bank` | *(empty)* | Acquiring bank for `MERCHANT` accounts |
-| `BAKONG_KHQR_EXPIRY_MINUTES` | `bakong.khqr.expiry-minutes` | `15` | Default QR validity window in minutes |
+| `BAKONG_KHQR_EXPIRY_MINUTES` | `bakong.khqr.expiry-minutes` | `5` | Default QR validity window in minutes |
 | `BAKONG_DEEP_LINK_BASE_URL` | `bakong.khqr.deep-link-base-url` | *(empty)* | Optional base URL for KHQR deep links |

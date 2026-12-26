@@ -7,7 +7,7 @@
   1. Merges and sorts requested `variantId`s in ascending `UUID` order (`TreeMap`) so concurrent multi-item checkouts acquire row locks in identical order (deadlock-free).
   2. Acquires `PESSIMISTIC_WRITE` (`SELECT ... FOR UPDATE`) on each `product_variants` row.
   3. Validates variant/product availability and `stock_quantity >= requestedQty`.
-  4. Deducts `stock_quantity` and inserts `inventory_reservations` rows with `status = ACTIVE` and `expires_at` (default 15 minutes).
+  4. Deducts `stock_quantity` and inserts `inventory_reservations` rows with `status = ACTIVE` and `expires_at` (default 5 minutes).
 
 ## 2. Reservation Lifecycle & State Machine
 

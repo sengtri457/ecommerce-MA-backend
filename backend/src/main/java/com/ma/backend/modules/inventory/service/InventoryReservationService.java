@@ -10,7 +10,7 @@ import java.util.UUID;
 
 public interface InventoryReservationService {
 
-    Duration DEFAULT_RESERVATION_TTL = Duration.ofMinutes(15);
+    Duration DEFAULT_RESERVATION_TTL = Duration.ofMinutes(5);
 
     List<InventoryReservationSummary> reserveStock(
             String reservationKey,

@@ -10,12 +10,18 @@
 Each candidate order (`status = 'PAYMENT_PENDING'` and `khqr_expires_at < now - graceSeconds`) is processed inside its own short `PROPAGATION_REQUIRES_NEW` transaction (`TransactionTemplate`):
 
 1. Lock `orders` row (`SELECT ... FOR UPDATE`). Re-verify `status == PAYMENT_PENDING` and `khqrExpiresAt < cutoff` under lock; skip immediately if already `PAID`, `CANCELLED`, or still within the grace window.
-2. Lock `payment_transactions` rows (`findByOrderIdForUpdate`). Skip if any row is already `PAID`; transition `PENDING` rows to `EXPIRED` and append `payment_status_history` (`EXPIRY_WORKER`).
-3. Invoke `OrderService.expireUnpaidOrder(orderId, reason)`:
+2. Lock `payment_transactions` rows (`findByOrderIdForUpdate`). Skip if any row is already `PAID`.
+3. If the order has a payment, ask Bakong one last time (`BakongPaymentService.confirmPaidBeforeExpiry`):
+   - **Paid:** the payment and order become `PAID` and the reservation is consumed, even though it is past its `expires_at`.
+   - **Not found, failed or mismatched** (for example a wrong amount): the order expires as below.
+   - **Bakong unavailable:** nothing changes; the order keeps its stock and is asked again on the next sweep, with no time limit. After 3 such failures the sweep stops asking, so an outage does not cost one timeout per order. An admin can still cancel a waiting order by hand.
+   - **No Bakong token configured:** the order expires without asking (a warning is logged).
+4. Transition `PENDING` rows to `EXPIRED` and append `payment_status_history` (`EXPIRY_WORKER`).
+5. Invoke `OrderService.expireUnpaidOrder(orderId, reason)`:
    - Enforces `previous == OrderStatus.PAYMENT_PENDING`.
    - Calls `InventoryReservationService.expireByOrderId(orderId, reason)` to restore `product_variants.stock_quantity` in deterministic ascending UUID order (`ACTIVE -> EXPIRED`) exactly once.
    - Transitions `orders.status` to `CANCELLED` and appends `order_status_history`.
-4. Sweep any standalone overdue `inventory_reservations` rows (`expireOverdueReservations()`).
+6. Sweep any standalone overdue `inventory_reservations` rows (`expireOverdueReservations()`).
 
 ## 3. Multi-Instance Safety, Crash Recovery & Retries
 
@@ -29,7 +35,7 @@ Each candidate order (`status = 'PAYMENT_PENDING'` and `khqr_expires_at < now - 
 | Variable | Property | Default | Description |
 |---|---|---|---|
 | `PAYMENT_EXPIRY_WORKER_ENABLED` | `app.payment.expiry.enabled` | `true` | Enables/disables scheduling & worker bean (`false` in `test` profile) |
-| `PAYMENT_EXPIRY_MINUTES` | `app.payment.expiry.ttl-minutes` | `15` | Authoritative checkout/QR/reservation TTL in minutes |
+| `PAYMENT_EXPIRY_MINUTES` | `app.payment.expiry.ttl-minutes` | `5` | Authoritative checkout/QR/reservation TTL in minutes |
 | `PAYMENT_EXPIRY_GRACE_SECONDS` | `app.payment.expiry.grace-seconds` | `30` | Grace buffer past `expires_at` before worker expires pending orders |
 | `PAYMENT_EXPIRY_POLL_INTERVAL_MS` | `app.payment.expiry.poll-interval-ms` | `60000` | Fixed delay in ms between expiry sweeps |
 | `PAYMENT_EXPIRY_BATCH_SIZE` | `app.payment.expiry.batch-size` | `50` | Maximum candidate orders fetched per sweep |

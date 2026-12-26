@@ -23,4 +23,7 @@ public interface BakongPaymentService {
     AdminPaymentDetailResponse getAdminPaymentDetail(UUID orderId);
 
     AdminPaymentDetailResponse reconcileAdminPayment(UUID orderId);
+
+    /** Last check before an unpaid order is cancelled. Throws PaymentProviderException when Bakong cannot answer. */
+    boolean confirmPaidBeforeExpiry(UUID orderId);
 }
