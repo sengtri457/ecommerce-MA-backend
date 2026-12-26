@@ -1,5 +1,7 @@
 package com.ma.backend.modules.payment.service.impl;
 
+import com.ma.backend.common.exception.PaymentProviderException;
+import com.ma.backend.common.exception.PaymentVerificationMismatchException;
 import com.ma.backend.modules.inventory.service.InventoryReservationService;
 import com.ma.backend.modules.order.entity.Order;
 import com.ma.backend.modules.order.enums.OrderStatus;
@@ -12,6 +14,7 @@ import com.ma.backend.modules.payment.entity.PaymentTransaction;
 import com.ma.backend.modules.payment.enums.PaymentStatus;
 import com.ma.backend.modules.payment.repository.PaymentStatusHistoryRepository;
 import com.ma.backend.modules.payment.repository.PaymentTransactionRepository;
+import com.ma.backend.modules.payment.service.BakongPaymentService;
 import com.ma.backend.modules.payment.service.PaymentExpiryService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -23,6 +26,8 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 
@@ -33,11 +38,14 @@ public class PaymentExpiryServiceImpl implements PaymentExpiryService {
 
     private static final String SOURCE_EXPIRY_WORKER = "EXPIRY_WORKER";
     private static final String EXPIRY_NOTE = "Auto-cancelled: Bakong KHQR payment window expired";
+    /** Stop asking after this many failures so an outage does not cost one timeout per order. */
+    private static final int MAX_PROVIDER_FAILURES_PER_SWEEP = 3;
 
     private final OrderRepository orderRepository;
     private final PaymentTransactionRepository paymentTransactionRepository;
     private final PaymentStatusHistoryRepository paymentStatusHistoryRepository;
     private final OrderService orderService;
+    private final BakongPaymentService bakongPaymentService;
     private final InventoryReservationService inventoryReservationService;
     private final PaymentExpiryProperties properties;
     private final PlatformTransactionManager transactionManager;
@@ -48,22 +56,27 @@ public class PaymentExpiryServiceImpl implements PaymentExpiryService {
         Instant cutoff = effectiveNow.minus(properties.graceDuration());
         int batchSize = properties.getBatchSize() > 0 ? properties.getBatchSize() : 50;
 
-        List<UUID> candidateIds = orderRepository.findExpiredPendingOrderIds(
+        List<UUID> candidateIds = new ArrayList<>(orderRepository.findExpiredPendingOrderIds(
                 OrderStatus.PAYMENT_PENDING,
                 cutoff,
                 PageRequest.of(0, batchSize)
-        );
+        ));
+        // Random order, so a few orders Bakong always rejects cannot use up every sweep's failure limit.
+        Collections.shuffle(candidateIds);
 
         int expired = 0;
         int skipped = 0;
         int failed = 0;
+        int waiting = 0;
 
         for (UUID orderId : candidateIds) {
-            OrderOutcome outcome = expireSingleOrderWithRetry(orderId, effectiveNow, cutoff);
+            OrderOutcome outcome = expireSingleOrderWithRetry(
+                    orderId, effectiveNow, cutoff, waiting < MAX_PROVIDER_FAILURES_PER_SWEEP);
             switch (outcome) {
                 case EXPIRED -> expired++;
                 case SKIPPED -> skipped++;
                 case FAILED -> failed++;
+                case WAITING -> waiting++;
             }
         }
 
@@ -71,15 +84,15 @@ public class PaymentExpiryServiceImpl implements PaymentExpiryService {
 
         if (!candidateIds.isEmpty() || orphanExpired > 0 || failed > 0) {
             log.info(
-                    "Payment expiry sweep completed: scanned={}, expired={}, skipped={}, failed={}, orphanReservations={}",
-                    candidateIds.size(), expired, skipped, failed, orphanExpired
+                    "Payment expiry sweep completed: scanned={}, expired={}, skipped={}, waitingForBakong={}, failed={}, orphanReservations={}",
+                    candidateIds.size(), expired, skipped, waiting, failed, orphanExpired
             );
         }
 
-        return new PaymentExpiryRunSummary(candidateIds.size(), expired, skipped, failed, orphanExpired);
+        return new PaymentExpiryRunSummary(candidateIds.size(), expired, skipped + waiting, failed, orphanExpired);
     }
 
-    private OrderOutcome expireSingleOrderWithRetry(UUID orderId, Instant now, Instant cutoff) {
+    private OrderOutcome expireSingleOrderWithRetry(UUID orderId, Instant now, Instant cutoff, boolean askBakong) {
         int maxAttempts = Math.max(properties.getMaxRetries(), 1);
         long baseBackoffMs = Math.max(properties.getRetryBackoffMs(), 0L);
 
@@ -88,7 +101,7 @@ public class PaymentExpiryServiceImpl implements PaymentExpiryService {
                 // Isolate each order in its own short transaction so crashes or lock contention never stall the batch.
                 TransactionTemplate txTemplate = new TransactionTemplate(transactionManager);
                 txTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-                OrderOutcome result = txTemplate.execute(status -> expireSingleOrderInTx(orderId, now, cutoff));
+                OrderOutcome result = txTemplate.execute(status -> expireSingleOrderInTx(orderId, now, cutoff, askBakong));
                 return result != null ? result : OrderOutcome.SKIPPED;
             } catch (TransientDataAccessException ex) {
                 if (attempt == maxAttempts) {
@@ -97,6 +110,9 @@ public class PaymentExpiryServiceImpl implements PaymentExpiryService {
                     return OrderOutcome.FAILED;
                 }
                 sleepBeforeRetry(orderId, baseBackoffMs * attempt);
+            } catch (PaymentProviderException ex) {
+                log.warn("Bakong could not confirm orderId={}; keeping the order waiting: {}", orderId, ex.getMessage());
+                return OrderOutcome.WAITING;
             } catch (RuntimeException ex) {
                 log.warn("Failed to expire overdue orderId={}: {}", orderId, ex.getMessage());
                 return OrderOutcome.FAILED;
@@ -105,7 +121,7 @@ public class PaymentExpiryServiceImpl implements PaymentExpiryService {
         return OrderOutcome.FAILED;
     }
 
-    private OrderOutcome expireSingleOrderInTx(UUID orderId, Instant now, Instant cutoff) {
+    private OrderOutcome expireSingleOrderInTx(UUID orderId, Instant now, Instant cutoff, boolean askBakong) {
         Order order = orderRepository.findByIdForUpdate(orderId).orElse(null);
         if (order == null
                 || order.getStatus() != OrderStatus.PAYMENT_PENDING
@@ -117,6 +133,21 @@ public class PaymentExpiryServiceImpl implements PaymentExpiryService {
         List<PaymentTransaction> lockedPayments = paymentTransactionRepository.findByOrderIdForUpdate(orderId);
         if (lockedPayments.stream().anyMatch(p -> p.getStatus() == PaymentStatus.PAID)) {
             return OrderOutcome.SKIPPED;
+        }
+
+        if (!lockedPayments.isEmpty()) {
+            if (!askBakong) {
+                return OrderOutcome.WAITING;
+            }
+            try {
+                if (bakongPaymentService.confirmPaidBeforeExpiry(orderId)) {
+                    log.info("Late payment confirmed by Bakong for orderId={}", orderId);
+                    return OrderOutcome.SKIPPED;
+                }
+            } catch (PaymentVerificationMismatchException ex) {
+                // Already recorded as FAILED: this transfer does not pay for the order, so it still expires.
+                log.warn("Expiring orderId={}: {}", orderId, ex.getMessage());
+            }
         }
 
         for (PaymentTransaction payment : lockedPayments) {
@@ -167,6 +198,7 @@ public class PaymentExpiryServiceImpl implements PaymentExpiryService {
     private enum OrderOutcome {
         EXPIRED,
         SKIPPED,
-        FAILED
+        FAILED,
+        WAITING
     }
 }

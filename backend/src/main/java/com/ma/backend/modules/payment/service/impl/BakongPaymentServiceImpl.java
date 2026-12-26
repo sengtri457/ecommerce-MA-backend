@@ -183,12 +183,7 @@ public class BakongPaymentServiceImpl implements BakongPaymentService {
             throw new ResourceNotFoundException("Order not found.");
         }
 
-        PaymentTransaction latest = latestLockedPayment(order.getId());
-        Instant now = Instant.now();
-        if (latest.getStatus() == PaymentStatus.PENDING && !latest.getExpiresAt().isAfter(now)) {
-            expireStalePendingTransaction(latest, now, "STATUS_CHECK", "KHQR payment expired");
-        }
-        return toPaymentResponse(latest, order.getStatus());
+        return toPaymentResponse(latestLockedPayment(order.getId()), order.getStatus());
     }
 
     @Override
@@ -247,7 +242,8 @@ public class BakongPaymentServiceImpl implements BakongPaymentService {
         }
         Order order = orderRepository.findById(orderId)
                 .orElseThrow(() -> new ResourceNotFoundException("Order not found."));
-        PaymentTransaction latest = paymentTransactionRepository.findFirstByOrderIdOrderByCreatedAtDesc(order.getId())
+        PaymentTransaction latest = paymentTransactionRepository.findByOrderIdAndStatus(order.getId(), PaymentStatus.PAID)
+                .or(() -> paymentTransactionRepository.findFirstByOrderIdOrderByCreatedAtDesc(order.getId()))
                 .orElseThrow(() -> new ResourceNotFoundException("Payment not found for order."));
         return toAdminDetailResponse(latest, order.getStatus());
     }
@@ -262,11 +258,22 @@ public class BakongPaymentServiceImpl implements BakongPaymentService {
         return toAdminDetailResponse(outcome.payment(), outcome.orderStatus());
     }
 
+    @Override
+    @Transactional(noRollbackFor = PaymentVerificationMismatchException.class)
+    public boolean confirmPaidBeforeExpiry(UUID orderId) {
+        // Without a token Bakong can never answer, and waiting would hold the stock forever.
+        if (!StringUtils.hasText(bakongProperties.getApi().getToken())) {
+            log.warn("Bakong token is not configured; orderId={} expires without a payment check", orderId);
+            return false;
+        }
+        return verifyPaymentInternal(orderId, null, "EXPIRY_WORKER", true).payment().getStatus() == PaymentStatus.PAID;
+    }
+
     private VerificationOutcome verifyPaymentInternal(
             UUID orderId,
             UUID expectedCustomerId,
             String source,
-            boolean allowExpiredAdminReconcile
+            boolean recheckClosedPayment
     ) {
         Order order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new ResourceNotFoundException("Order not found."));
@@ -279,32 +286,47 @@ public class BakongPaymentServiceImpl implements BakongPaymentService {
         if (payment.getStatus() == PaymentStatus.PAID) {
             return new VerificationOutcome(payment, order.getStatus());
         }
-        if (payment.getStatus() == PaymentStatus.EXPIRED
-                || (payment.getStatus() == PaymentStatus.FAILED && !allowExpiredAdminReconcile)) {
+        if (payment.getStatus() != PaymentStatus.PENDING && !recheckClosedPayment) {
             return new VerificationOutcome(payment, order.getStatus());
         }
 
-        Instant now = Instant.now();
-        if (order.getStatus() != OrderStatus.PAYMENT_PENDING) {
-            if (order.getStatus() == OrderStatus.CANCELLED && payment.getStatus() == PaymentStatus.PENDING) {
-                if (!payment.getExpiresAt().isAfter(now)) {
-                    expireStalePendingTransaction(payment, now, source, "Order was already cancelled");
-                } else {
-                    markFailed(payment, PaymentStatus.PENDING, now, source, "Order was already cancelled", null);
-                }
-                return new VerificationOutcome(payment, order.getStatus());
-            }
+        if (order.getStatus() != OrderStatus.PAYMENT_PENDING && order.getStatus() != OrderStatus.CANCELLED) {
             throw new ConflictException("Order is not awaiting payment.");
         }
-
-        if (payment.getStatus() == PaymentStatus.PENDING && !payment.getExpiresAt().isAfter(now)
-                && !allowExpiredAdminReconcile) {
-            expireStalePendingTransaction(payment, now, source, "KHQR payment expired");
-            return new VerificationOutcome(payment, order.getStatus());
+        if (!recheckClosedPayment) {
+            return checkWithBakong(order, payment, source);
         }
 
+        // The customer may have paid an older QR of this order, so ask about every one of them.
+        PaymentVerificationMismatchException mismatch = null;
+        for (PaymentTransaction candidate : paymentTransactionRepository.findByOrderIdForUpdate(order.getId())) {
+            try {
+                VerificationOutcome outcome = checkWithBakong(order, candidate, source);
+                if (outcome.payment().getStatus() == PaymentStatus.PAID) {
+                    return outcome;
+                }
+            } catch (PaymentVerificationMismatchException ex) {
+                mismatch = ex;
+            }
+        }
+        if (mismatch != null) {
+            throw mismatch;
+        }
+        return new VerificationOutcome(payment, order.getStatus());
+    }
+
+    private VerificationOutcome checkWithBakong(Order order, PaymentTransaction payment, String source) {
+        Instant now = Instant.now();
+        boolean orderCancelled = order.getStatus() == OrderStatus.CANCELLED;
         BakongTransactionCheckResult result = bakongApiClient.checkTransactionByMd5(payment.getKhqrMd5());
         if (result.outcome() == BakongTransactionCheckResult.Outcome.NOT_FOUND) {
+            if (payment.getStatus() == PaymentStatus.PENDING) {
+                if (!payment.getExpiresAt().isAfter(now)) {
+                    expireStalePendingTransaction(payment, now, source, "KHQR payment expired");
+                } else if (orderCancelled) {
+                    markFailed(payment, PaymentStatus.PENDING, now, source, "Order was already cancelled", null);
+                }
+            }
             return new VerificationOutcome(payment, order.getStatus());
         }
 
@@ -334,7 +356,15 @@ public class BakongPaymentServiceImpl implements BakongPaymentService {
         payment.setRedactedProviderMetadata(redactedJson);
         PaymentTransaction saved = paymentTransactionRepository.save(payment);
         recordHistory(saved, previousStatus.name(), PaymentStatus.PAID.name(), source,
-                "Verified via Bakong check_transaction_by_md5");
+                orderCancelled
+                        ? "Paid, but the order was already cancelled: refund the customer manually"
+                        : "Verified via Bakong check_transaction_by_md5");
+
+        // The stock is already back on sale, so a cancelled order must not be revived.
+        if (orderCancelled) {
+            log.warn("Payment confirmed for cancelled orderId={}; manual refund needed", order.getId());
+            return new VerificationOutcome(saved, order.getStatus());
+        }
 
         OrderDetailResponse updatedOrder = orderService.markOrderPaid(
                 order.getId(),
@@ -370,10 +400,7 @@ public class BakongPaymentServiceImpl implements BakongPaymentService {
         if (result.amount() == null || result.amount().compareTo(payment.getAmount()) != 0) {
             return "Payment amount mismatch.";
         }
-        if (StringUtils.hasText(result.externalRef())
-                && !payment.getBillNumber().equalsIgnoreCase(result.externalRef().trim())) {
-            return "Order bill reference mismatch.";
-        }
+        // externalRef is the paying bank's own reference, not our order number; the MD5 already ties the QR to the order.
         return null;
     }
 
@@ -414,7 +441,10 @@ public class BakongPaymentServiceImpl implements BakongPaymentService {
         if (locked.isEmpty()) {
             throw new ResourceNotFoundException("Payment not found for order.");
         }
-        return locked.getFirst();
+        return locked.stream()
+                .filter(p -> p.getStatus() == PaymentStatus.PAID)
+                .findFirst()
+                .orElseGet(locked::getFirst);
     }
 
     private BigDecimal computePayableAmount(Order order) {

@@ -2,6 +2,7 @@ package com.ma.backend.modules.payment.service.impl;
 
 import com.ma.backend.common.exception.BadRequestException;
 import com.ma.backend.common.exception.ConflictException;
+import com.ma.backend.common.exception.PaymentProviderException;
 import com.ma.backend.common.exception.RateLimitExceededException;
 import com.ma.backend.common.exception.ResourceNotFoundException;
 import com.ma.backend.common.exception.UnauthorizedException;
@@ -42,6 +43,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -275,7 +277,7 @@ class BakongPaymentServiceImplTest {
     }
 
     @Test
-    void verifyCustomerPaymentRejectsAmountCurrencyMerchantReferenceMismatchAndReplay() {
+    void verifyCustomerPaymentRejectsAmountCurrencyMerchantMismatchAndReplay() {
         UUID customerId = UUID.randomUUID();
         UUID orderId = UUID.randomUUID();
         User customer = activeUser(customerId);
@@ -313,16 +315,6 @@ class BakongPaymentServiceImplTest {
         when(bakongApiClient.checkTransactionByMd5(tx3.getKhqrMd5())).thenReturn(new BakongTransactionCheckResult(
                 BakongTransactionCheckResult.Outcome.PAID, 0, "Success", "tx-3",
                 "dara@aclb", "attacker@bkrt", "USD", new BigDecimal("102.50"), order.getOrderNumber(), 1L, 2L
-        ));
-        assertThrows(ConflictException.class, () -> paymentService.verifyCustomerPayment(orderId));
-
-        // ExternalRef mismatch
-        PaymentTransaction tx4 = pendingTx(order, Instant.now().plusSeconds(600));
-        when(paymentTransactionRepository.findByOrderIdForUpdate(orderId)).thenReturn(List.of(tx4));
-        when(paymentTransactionRepository.findByProviderTransactionId("tx-4")).thenReturn(Optional.empty());
-        when(bakongApiClient.checkTransactionByMd5(tx4.getKhqrMd5())).thenReturn(new BakongTransactionCheckResult(
-                BakongTransactionCheckResult.Outcome.PAID, 0, "Success", "tx-4",
-                "dara@aclb", "ma_atelier@bkrt", "USD", new BigDecimal("102.50"), "OTHER-ORDER", 1L, 2L
         ));
         assertThrows(ConflictException.class, () -> paymentService.verifyCustomerPayment(orderId));
 
@@ -364,7 +356,7 @@ class BakongPaymentServiceImplTest {
     }
 
     @Test
-    void expiredPendingPaymentTransitionsToExpiredWithoutCallingProviderOrMarkingPaid() {
+    void pastDuePaymentExpiresOnlyAfterBakongSaysItWasNotPaid() {
         UUID customerId = UUID.randomUUID();
         UUID orderId = UUID.randomUUID();
         User customer = activeUser(customerId);
@@ -376,11 +368,29 @@ class BakongPaymentServiceImplTest {
         when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(order));
         when(paymentTransactionRepository.findByOrderIdForUpdate(orderId)).thenReturn(List.of(expiredTx));
 
+        when(bakongApiClient.checkTransactionByMd5(expiredTx.getKhqrMd5()))
+                .thenThrow(new PaymentProviderException("Bakong down"))
+                .thenReturn(new BakongTransactionCheckResult(
+                        BakongTransactionCheckResult.Outcome.NOT_FOUND, 1, "Not found",
+                        null, null, null, null, null, null, null, null
+                ));
+
+        assertEquals(PaymentStatus.PENDING, paymentService.getCustomerPaymentStatus(orderId).getPaymentStatus());
+        assertThrows(PaymentProviderException.class, () -> paymentService.verifyCustomerPayment(orderId));
+        assertEquals(PaymentStatus.PENDING, expiredTx.getStatus());
+
         KhqrPaymentResponse response = paymentService.verifyCustomerPayment(orderId);
 
         assertEquals(PaymentStatus.EXPIRED, response.getPaymentStatus());
-        verify(bakongApiClient, never()).checkTransactionByMd5(any());
         verify(orderService, never()).markOrderPaid(any(), any(), any());
+    }
+
+    @Test
+    void withoutBakongTokenOrdersExpireWithoutAsking() {
+        properties.getApi().setToken(" ");
+
+        assertFalse(paymentService.confirmPaidBeforeExpiry(UUID.randomUUID()));
+        verify(bakongApiClient, never()).checkTransactionByMd5(any());
     }
 
     @Test

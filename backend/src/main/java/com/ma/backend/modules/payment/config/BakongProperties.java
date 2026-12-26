@@ -35,11 +35,11 @@ public class BakongProperties {
         private String merchantCity = "Phnom Penh";
         private String merchantId = "";
         private String acquiringBank = "";
-        private int expiryMinutes = 15;
+        private int expiryMinutes = 5;
         private String deepLinkBaseUrl = "";
 
         public Duration expiryDuration() {
-            return Duration.ofMinutes(expiryMinutes > 0 ? expiryMinutes : 15);
+            return Duration.ofMinutes(expiryMinutes > 0 ? expiryMinutes : 5);
         }
     }
 }

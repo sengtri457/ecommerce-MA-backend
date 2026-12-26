@@ -12,7 +12,7 @@ import java.time.Duration;
 public class PaymentExpiryProperties {
 
     private boolean enabled = true;
-    private int ttlMinutes = 15;
+    private int ttlMinutes = 5;
     private int graceSeconds = 30;
     private long pollIntervalMs = 60000L;
     private int batchSize = 50;
@@ -20,7 +20,7 @@ public class PaymentExpiryProperties {
     private long retryBackoffMs = 200L;
 
     public Duration ttlDuration() {
-        return Duration.ofMinutes(ttlMinutes > 0 ? ttlMinutes : 15);
+        return Duration.ofMinutes(ttlMinutes > 0 ? ttlMinutes : 5);
     }
 
     public Duration graceDuration() {

@@ -94,8 +94,8 @@ class ProfileConfigurationTest {
         assertEquals("${BAKONG_API_BASE_URL:https://api-bakong.nbc.gov.kh}", props.getProperty("bakong.api.base-url"));
         assertEquals("${BAKONG_API_TOKEN:}", props.getProperty("bakong.api.token"));
         assertEquals("${BAKONG_MERCHANT_ACCOUNT_ID:ma_atelier@bkrt}", props.getProperty("bakong.khqr.merchant-account-id"));
-        assertEquals("${BAKONG_KHQR_EXPIRY_MINUTES:15}", props.getProperty("bakong.khqr.expiry-minutes"));
-        assertEquals("${PAYMENT_EXPIRY_MINUTES:15}", props.getProperty("app.payment.expiry.ttl-minutes"));
+        assertEquals("${BAKONG_KHQR_EXPIRY_MINUTES:5}", props.getProperty("bakong.khqr.expiry-minutes"));
+        assertEquals("${PAYMENT_EXPIRY_MINUTES:5}", props.getProperty("app.payment.expiry.ttl-minutes"));
         assertEquals("${PAYMENT_EXPIRY_WORKER_ENABLED:true}", props.getProperty("app.payment.expiry.enabled"));
         assertEquals("true", props.getProperty("management.endpoint.health.probes.enabled"));
         assertTrue(props.getProperty("logging.pattern.console", "").contains("requestId"));

@@ -1,5 +1,6 @@
 package com.ma.backend.modules.payment.service.impl;
 
+import com.ma.backend.common.exception.PaymentProviderException;
 import com.ma.backend.modules.inventory.service.InventoryReservationService;
 import com.ma.backend.modules.order.entity.Order;
 import com.ma.backend.modules.order.enums.OrderStatus;
@@ -12,6 +13,7 @@ import com.ma.backend.modules.payment.entity.PaymentTransaction;
 import com.ma.backend.modules.payment.enums.PaymentStatus;
 import com.ma.backend.modules.payment.repository.PaymentStatusHistoryRepository;
 import com.ma.backend.modules.payment.repository.PaymentTransactionRepository;
+import com.ma.backend.modules.payment.service.BakongPaymentService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -54,6 +56,9 @@ class PaymentExpiryServiceImplTest {
     private OrderService orderService;
 
     @Mock
+    private BakongPaymentService bakongPaymentService;
+
+    @Mock
     private InventoryReservationService inventoryReservationService;
 
     @Mock
@@ -81,6 +86,7 @@ class PaymentExpiryServiceImplTest {
                 paymentTransactionRepository,
                 paymentStatusHistoryRepository,
                 orderService,
+                bakongPaymentService,
                 inventoryReservationService,
                 properties,
                 transactionManager
@@ -192,6 +198,30 @@ class PaymentExpiryServiceImplTest {
         verify(orderRepository, times(2)).findByIdForUpdate(flakyOrderId);
         verify(orderRepository, times(3)).findByIdForUpdate(failingOrderId);
         verify(orderService).expireUnpaidOrder(eq(flakyOrderId), any());
+    }
+
+    @Test
+    void outageStopsAskingAfterThreeFailuresButOrdersWithoutPaymentStillExpire() {
+        Instant now = Instant.parse("2026-12-14T10:30:00Z");
+        List<UUID> ids = java.util.stream.Stream.generate(UUID::randomUUID).limit(6).toList();
+        UUID neverOpenedPayment = ids.getLast();
+        when(orderRepository.findExpiredPendingOrderIds(eq(OrderStatus.PAYMENT_PENDING), eq(now), any(Pageable.class)))
+                .thenReturn(ids);
+        for (UUID id : ids) {
+            Order order = pendingOrder(id, now.minusSeconds(120));
+            when(orderRepository.findByIdForUpdate(id)).thenReturn(Optional.of(order));
+            when(paymentTransactionRepository.findByOrderIdForUpdate(id)).thenReturn(
+                    id.equals(neverOpenedPayment) ? List.of() : List.of(payment(order, PaymentStatus.PENDING)));
+        }
+        when(bakongPaymentService.confirmPaidBeforeExpiry(any())).thenThrow(new PaymentProviderException("Bakong down"));
+
+        PaymentExpiryRunSummary summary = service.processExpiredOrders(now);
+
+        assertEquals(1, summary.ordersExpired());
+        assertEquals(5, summary.ordersSkipped());
+        verify(bakongPaymentService, times(3)).confirmPaidBeforeExpiry(any());
+        verify(orderService, times(1)).expireUnpaidOrder(any(), any());
+        verify(orderService).expireUnpaidOrder(eq(neverOpenedPayment), any());
     }
 
     private Order pendingOrder(UUID orderId, Instant expiresAt) {

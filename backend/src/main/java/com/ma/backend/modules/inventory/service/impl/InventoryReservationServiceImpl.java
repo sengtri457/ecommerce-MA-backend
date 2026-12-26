@@ -146,6 +146,11 @@ public class InventoryReservationServiceImpl implements InventoryReservationServ
         }
         List<InventoryReservation> reservations =
                 reservationRepository.findByReservationKeyForUpdate(reservationKey.trim());
+        Instant now = Instant.now();
+        if (reservations.stream().anyMatch(r ->
+                r.getStatus() == ReservationStatus.ACTIVE && r.getExpiresAt().isBefore(now))) {
+            throw new ConflictException("Inventory reservation has expired.");
+        }
         return consumeInternal(reservations);
     }
 
@@ -156,6 +161,7 @@ public class InventoryReservationServiceImpl implements InventoryReservationServ
             throw new BadRequestException("Order ID is required.");
         }
         List<InventoryReservation> reservations = reservationRepository.findByOrderIdForUpdate(orderId);
+        // An overdue order still holds its stock until the expiry worker releases it, so a late payment may use it.
         return consumeInternal(reservations);
     }
 
@@ -261,10 +267,6 @@ public class InventoryReservationServiceImpl implements InventoryReservationServ
             if (reservation.getStatus() == ReservationStatus.RELEASED
                     || reservation.getStatus() == ReservationStatus.EXPIRED) {
                 throw new ConflictException("Inventory reservation is no longer active.");
-            }
-            if (reservation.getStatus() == ReservationStatus.ACTIVE
-                    && reservation.getExpiresAt().isBefore(now)) {
-                throw new ConflictException("Inventory reservation has expired.");
             }
         }
 
