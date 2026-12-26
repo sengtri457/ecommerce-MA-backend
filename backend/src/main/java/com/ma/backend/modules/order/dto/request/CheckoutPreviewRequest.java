@@ -17,4 +17,7 @@ public class CheckoutPreviewRequest {
 
     @Size(max = 500, message = "Notes must not exceed 500 characters")
     private String notes;
+
+    @Size(max = 50, message = "Payment method must not exceed 50 characters")
+    private String paymentMethod;
 }

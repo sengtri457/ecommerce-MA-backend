@@ -11,6 +11,7 @@ import com.ma.backend.modules.cart.repository.CartItemRepository;
 import com.ma.backend.modules.catalog.entity.Product;
 import com.ma.backend.modules.catalog.entity.ProductImage;
 import com.ma.backend.modules.catalog.entity.ProductVariant;
+import com.ma.backend.modules.cms.dto.response.PaymentMethodOptionResponse;
 import com.ma.backend.modules.cms.service.StoreSettingsService;
 import com.ma.backend.modules.inventory.service.InventoryReservationService;
 import com.ma.backend.modules.order.dto.request.CheckoutPreviewRequest;
@@ -25,6 +26,12 @@ import com.ma.backend.modules.order.repository.OrderRepository;
 import com.ma.backend.modules.order.repository.OrderStatusHistoryRepository;
 import com.ma.backend.modules.payment.config.PaymentExpiryProperties;
 import com.ma.backend.modules.payment.config.RefundProperties;
+import com.ma.backend.modules.payment.entity.PaymentStatusHistory;
+import com.ma.backend.modules.payment.entity.PaymentTransaction;
+import com.ma.backend.modules.payment.enums.PaymentMethod;
+import com.ma.backend.modules.payment.enums.PaymentStatus;
+import com.ma.backend.modules.payment.repository.PaymentStatusHistoryRepository;
+import com.ma.backend.modules.payment.repository.PaymentTransactionRepository;
 import com.ma.backend.modules.promotion.dto.AppliedPromotionResult;
 import com.ma.backend.modules.promotion.service.PromotionService;
 import com.ma.backend.modules.user.entity.User;
@@ -47,10 +54,12 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -85,6 +94,12 @@ class CheckoutServiceImplTest {
     @Mock
     private CurrentUserService currentUserService;
 
+    @Mock
+    private PaymentTransactionRepository paymentTransactionRepository;
+
+    @Mock
+    private PaymentStatusHistoryRepository paymentStatusHistoryRepository;
+
     private PaymentExpiryProperties paymentExpiryProperties;
     private ShippingPolicyProperties shippingPolicyProperties;
     private RefundProperties refundProperties;
@@ -107,8 +122,15 @@ class CheckoutServiceImplTest {
                 currentUserService,
                 paymentExpiryProperties,
                 shippingPolicyProperties,
-                refundProperties
+                refundProperties,
+                paymentTransactionRepository,
+                paymentStatusHistoryRepository
         );
+        lenient().when(storeSettingsService.resolveDefaultPaymentMethod()).thenReturn(PaymentMethod.BAKONG_KHQR);
+        lenient().when(storeSettingsService.isPaymentMethodEnabled(any(PaymentMethod.class))).thenReturn(true);
+        lenient().when(storeSettingsService.getPaymentMethodOptions()).thenReturn(defaultPaymentOptions());
+        lenient().when(paymentTransactionRepository.save(any(PaymentTransaction.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
     }
 
     @Test
@@ -203,6 +225,8 @@ class CheckoutServiceImplTest {
 
         assertEquals(orderId, response.getOrderId());
         assertEquals(OrderStatus.PAYMENT_PENDING, response.getStatus());
+        assertEquals("BAKONG_KHQR", response.getPaymentMethod());
+        assertNotNull(response.getPaymentExpiresAt());
         assertEquals(new BigDecimal("120.00"), response.getSubtotal());
         assertEquals(new BigDecimal("0.00"), response.getShippingFee());
         assertEquals(new BigDecimal("120.00"), response.getTotalAmount());
@@ -221,6 +245,8 @@ class CheckoutServiceImplTest {
                 anyList(),
                 eq(InventoryReservationService.DEFAULT_RESERVATION_TTL)
         );
+        verify(inventoryReservationService, never()).consumeByOrderId(any());
+        verify(paymentTransactionRepository, never()).save(any());
         verify(cartItemRepository).deleteAll(List.of(selected));
     }
 
@@ -406,6 +432,215 @@ class CheckoutServiceImplTest {
         assertEquals(new BigDecimal("4050.50"), preview.getExchangeRate());
         assertNotNull(preview.getEstimatedShipDate());
         assertEquals(7, preview.getRefundWindowDays());
+    }
+
+    @Test
+    void previewCheckoutReturnsAvailablePaymentMethodsAndResolvesRequestedCod() {
+        UUID userId = UUID.randomUUID();
+        UUID addressId = UUID.randomUUID();
+        User user = activeUser(userId);
+        UserAddress address = validAddress(addressId, user);
+        Product product = activeProduct(10, new BigDecimal("50.00"));
+        ProductVariant variant = activeVariant(UUID.randomUUID(), product, "SKU-COD", 5, null);
+        CartItem selected = cartItem(user, variant, 1, true);
+
+        CheckoutPreviewRequest req = new CheckoutPreviewRequest();
+        req.setShippingAddressId(addressId);
+        req.setPaymentMethod("cash_on_delivery");
+
+        when(currentUserService.getUserId()).thenReturn(userId);
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(userAddressRepository.findByIdAndUserId(addressId, userId)).thenReturn(Optional.of(address));
+        when(cartItemRepository.findByUserIdOrderByCreatedAtAsc(userId)).thenReturn(List.of(selected));
+
+        CheckoutPreviewResponse preview = checkoutService.previewCheckout(req);
+
+        assertEquals("CASH_ON_DELIVERY", preview.getPaymentMethod());
+        assertNotNull(preview.getAvailablePaymentMethods());
+        assertEquals(2, preview.getAvailablePaymentMethods().size());
+    }
+
+    @Test
+    void previewCheckoutRejectsDisabledOrInvalidPaymentMethod() {
+        UUID userId = UUID.randomUUID();
+        UUID addressId = UUID.randomUUID();
+        User user = activeUser(userId);
+        UserAddress address = validAddress(addressId, user);
+        Product product = activeProduct(10, new BigDecimal("50.00"));
+        ProductVariant variant = activeVariant(UUID.randomUUID(), product, "SKU-PM", 5, null);
+        CartItem selected = cartItem(user, variant, 1, true);
+
+        when(currentUserService.getUserId()).thenReturn(userId);
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(userAddressRepository.findByIdAndUserId(addressId, userId)).thenReturn(Optional.of(address));
+        when(cartItemRepository.findByUserIdOrderByCreatedAtAsc(userId)).thenReturn(List.of(selected));
+        when(storeSettingsService.isPaymentMethodEnabled(PaymentMethod.BAKONG_KHQR)).thenReturn(false);
+
+        CheckoutPreviewRequest disabledReq = new CheckoutPreviewRequest();
+        disabledReq.setShippingAddressId(addressId);
+        disabledReq.setPaymentMethod("BAKONG_KHQR");
+
+        ConflictException ex = assertThrows(ConflictException.class, () -> checkoutService.previewCheckout(disabledReq));
+        assertEquals("PAYMENT_METHOD_UNAVAILABLE", ex.getErrorCode());
+
+        CheckoutPreviewRequest invalidReq = new CheckoutPreviewRequest();
+        invalidReq.setShippingAddressId(addressId);
+        invalidReq.setPaymentMethod("CRYPTO");
+
+        assertThrows(BadRequestException.class, () -> checkoutService.previewCheckout(invalidReq));
+    }
+
+    @Test
+    void placeOrderWithCashOnDeliveryEntersProcessingConsumesStockAndCreatesPendingCodPayment() {
+        UUID userId = UUID.randomUUID();
+        UUID addressId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        User user = activeUser(userId);
+        UserAddress address = validAddress(addressId, user);
+        Product product = activeProduct(15, new BigDecimal("60.00"));
+        ProductVariant variant = activeVariant(UUID.randomUUID(), product, "SKU-COD-1", 5, null);
+        CartItem selected = cartItem(user, variant, 2, true);
+
+        PlaceOrderRequest req = new PlaceOrderRequest();
+        req.setShippingAddressId(addressId);
+        req.setPaymentMethod("CASH_ON_DELIVERY");
+
+        when(currentUserService.getUserId()).thenReturn(userId);
+        when(userRepository.findByIdForUpdate(userId)).thenReturn(Optional.of(user));
+        when(orderRepository.findByCustomerIdAndIdempotencyKey(userId, "idem-cod")).thenReturn(Optional.empty());
+        when(userAddressRepository.findByIdAndUserId(addressId, userId)).thenReturn(Optional.of(address));
+        when(cartItemRepository.findByUserIdOrderByCreatedAtAsc(userId)).thenReturn(List.of(selected));
+        when(orderRepository.saveAndFlush(any(Order.class))).thenAnswer(inv -> {
+            Order o = inv.getArgument(0);
+            o.setId(orderId);
+            o.setCreatedAt(Instant.now());
+            return o;
+        });
+
+        CheckoutOrderResponse response = checkoutService.placeOrder(req, "idem-cod");
+
+        assertEquals(orderId, response.getOrderId());
+        assertEquals(OrderStatus.PROCESSING, response.getStatus());
+        assertEquals("CASH_ON_DELIVERY", response.getPaymentMethod());
+        assertNull(response.getPaymentExpiresAt());
+
+        ArgumentCaptor<OrderStatusHistory> orderHistoryCaptor = ArgumentCaptor.forClass(OrderStatusHistory.class);
+        verify(orderStatusHistoryRepository).save(orderHistoryCaptor.capture());
+        assertEquals("PROCESSING", orderHistoryCaptor.getValue().getToStatus());
+        assertEquals("Order placed (Cash on Delivery); awaiting fulfillment", orderHistoryCaptor.getValue().getNote());
+
+        verify(inventoryReservationService).reserveStock(
+                eq("order:" + userId + ":idem-cod"),
+                eq(userId),
+                eq(orderId),
+                anyList(),
+                eq(InventoryReservationService.DEFAULT_RESERVATION_TTL)
+        );
+        verify(inventoryReservationService).consumeByOrderId(orderId);
+
+        ArgumentCaptor<PaymentTransaction> paymentCaptor = ArgumentCaptor.forClass(PaymentTransaction.class);
+        verify(paymentTransactionRepository).save(paymentCaptor.capture());
+        PaymentTransaction savedPayment = paymentCaptor.getValue();
+        assertEquals("CASH_ON_DELIVERY", savedPayment.getProvider());
+        assertEquals(PaymentStatus.PENDING, savedPayment.getStatus());
+        assertEquals(new BigDecimal("120.00"), savedPayment.getAmount());
+        assertEquals("USD", savedPayment.getCurrency());
+        assertEquals(response.getOrderNumber(), savedPayment.getBillNumber());
+        assertNull(savedPayment.getMerchantAccountId());
+        assertNull(savedPayment.getKhqrPayload());
+        assertNull(savedPayment.getKhqrMd5());
+        assertNull(savedPayment.getExpiresAt());
+
+        ArgumentCaptor<PaymentStatusHistory> paymentHistoryCaptor = ArgumentCaptor.forClass(PaymentStatusHistory.class);
+        verify(paymentStatusHistoryRepository).save(paymentHistoryCaptor.capture());
+        assertNull(paymentHistoryCaptor.getValue().getFromStatus());
+        assertEquals("PENDING", paymentHistoryCaptor.getValue().getToStatus());
+        assertEquals("COD_ORDER_PLACED", paymentHistoryCaptor.getValue().getSource());
+
+        verify(cartItemRepository).deleteAll(List.of(selected));
+    }
+
+    @Test
+    void placeOrderDefaultsToStoreConfiguredPaymentMethodWhenOmitted() {
+        UUID userId = UUID.randomUUID();
+        UUID addressId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        User user = activeUser(userId);
+        UserAddress address = validAddress(addressId, user);
+        Product product = activeProduct(15, new BigDecimal("60.00"));
+        ProductVariant variant = activeVariant(UUID.randomUUID(), product, "SKU-DEF", 5, null);
+        CartItem selected = cartItem(user, variant, 1, true);
+
+        PlaceOrderRequest req = new PlaceOrderRequest();
+        req.setShippingAddressId(addressId);
+
+        when(currentUserService.getUserId()).thenReturn(userId);
+        when(userRepository.findByIdForUpdate(userId)).thenReturn(Optional.of(user));
+        when(orderRepository.findByCustomerIdAndIdempotencyKey(userId, "idem-def")).thenReturn(Optional.empty());
+        when(userAddressRepository.findByIdAndUserId(addressId, userId)).thenReturn(Optional.of(address));
+        when(cartItemRepository.findByUserIdOrderByCreatedAtAsc(userId)).thenReturn(List.of(selected));
+        when(storeSettingsService.resolveDefaultPaymentMethod()).thenReturn(PaymentMethod.CASH_ON_DELIVERY);
+        when(orderRepository.saveAndFlush(any(Order.class))).thenAnswer(inv -> {
+            Order o = inv.getArgument(0);
+            o.setId(orderId);
+            o.setCreatedAt(Instant.now());
+            return o;
+        });
+
+        CheckoutOrderResponse response = checkoutService.placeOrder(req, "idem-def");
+
+        assertEquals(OrderStatus.PROCESSING, response.getStatus());
+        assertEquals("CASH_ON_DELIVERY", response.getPaymentMethod());
+        verify(inventoryReservationService).consumeByOrderId(orderId);
+    }
+
+    @Test
+    void placeOrderRejectsDisabledPaymentMethodWithoutPersistingOrderOrClearingCart() {
+        UUID userId = UUID.randomUUID();
+        UUID addressId = UUID.randomUUID();
+        User user = activeUser(userId);
+        UserAddress address = validAddress(addressId, user);
+        Product product = activeProduct(15, new BigDecimal("60.00"));
+        ProductVariant variant = activeVariant(UUID.randomUUID(), product, "SKU-DIS", 5, null);
+        CartItem selected = cartItem(user, variant, 1, true);
+
+        PlaceOrderRequest req = new PlaceOrderRequest();
+        req.setShippingAddressId(addressId);
+        req.setPaymentMethod("BAKONG_KHQR");
+
+        when(currentUserService.getUserId()).thenReturn(userId);
+        when(userRepository.findByIdForUpdate(userId)).thenReturn(Optional.of(user));
+        when(orderRepository.findByCustomerIdAndIdempotencyKey(userId, "idem-dis")).thenReturn(Optional.empty());
+        when(userAddressRepository.findByIdAndUserId(addressId, userId)).thenReturn(Optional.of(address));
+        when(cartItemRepository.findByUserIdOrderByCreatedAtAsc(userId)).thenReturn(List.of(selected));
+        when(storeSettingsService.isPaymentMethodEnabled(PaymentMethod.BAKONG_KHQR)).thenReturn(false);
+
+        ConflictException ex = assertThrows(ConflictException.class, () -> checkoutService.placeOrder(req, "idem-dis"));
+        assertEquals("PAYMENT_METHOD_UNAVAILABLE", ex.getErrorCode());
+
+        verify(orderRepository, never()).saveAndFlush(any());
+        verify(inventoryReservationService, never()).reserveStock(any(), any(), any(), anyList(), any());
+        verify(paymentTransactionRepository, never()).save(any());
+        verify(cartItemRepository, never()).deleteAll(anyList());
+    }
+
+    private List<PaymentMethodOptionResponse> defaultPaymentOptions() {
+        return List.of(
+                PaymentMethodOptionResponse.builder()
+                        .code(PaymentMethod.BAKONG_KHQR.name())
+                        .label(PaymentMethod.BAKONG_KHQR.getLabel())
+                        .description(PaymentMethod.BAKONG_KHQR.getDescription())
+                        .enabled(true)
+                        .isDefault(true)
+                        .build(),
+                PaymentMethodOptionResponse.builder()
+                        .code(PaymentMethod.CASH_ON_DELIVERY.name())
+                        .label(PaymentMethod.CASH_ON_DELIVERY.getLabel())
+                        .description(PaymentMethod.CASH_ON_DELIVERY.getDescription())
+                        .enabled(true)
+                        .isDefault(false)
+                        .build()
+        );
     }
 
     private User activeUser(UUID id) {

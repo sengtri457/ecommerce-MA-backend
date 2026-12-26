@@ -30,6 +30,12 @@ import com.ma.backend.modules.order.repository.OrderStatusHistoryRepository;
 import com.ma.backend.modules.order.service.CheckoutService;
 import com.ma.backend.modules.payment.config.PaymentExpiryProperties;
 import com.ma.backend.modules.payment.config.RefundProperties;
+import com.ma.backend.modules.payment.entity.PaymentStatusHistory;
+import com.ma.backend.modules.payment.entity.PaymentTransaction;
+import com.ma.backend.modules.payment.enums.PaymentMethod;
+import com.ma.backend.modules.payment.enums.PaymentStatus;
+import com.ma.backend.modules.payment.repository.PaymentStatusHistoryRepository;
+import com.ma.backend.modules.payment.repository.PaymentTransactionRepository;
 import com.ma.backend.modules.promotion.dto.AppliedPromotionResult;
 import com.ma.backend.modules.promotion.service.PromotionService;
 import com.ma.backend.modules.user.entity.User;
@@ -74,6 +80,8 @@ public class CheckoutServiceImpl implements CheckoutService {
     private final PaymentExpiryProperties paymentExpiryProperties;
     private final ShippingPolicyProperties shippingPolicyProperties;
     private final RefundProperties refundProperties;
+    private final PaymentTransactionRepository paymentTransactionRepository;
+    private final PaymentStatusHistoryRepository paymentStatusHistoryRepository;
 
     @Override
     @Transactional(readOnly = true)
@@ -90,6 +98,7 @@ public class CheckoutServiceImpl implements CheckoutService {
         UserAddress address = loadOwnedValidAddress(request.getShippingAddressId(), userId);
         List<CartItem> selectedItems = loadSelectedCartItems(userId);
         CalculatedCheckout calculated = calculateCheckout(selectedItems);
+        PaymentMethod paymentMethod = resolveAndValidatePaymentMethod(request.getPaymentMethod());
 
         String appliedPromoCode = null;
         BigDecimal discountAmount = calculated.discountAmount();
@@ -116,7 +125,8 @@ public class CheckoutServiceImpl implements CheckoutService {
                 .appliedPromoCode(appliedPromoCode)
                 .currency(DEFAULT_CURRENCY)
                 .exchangeRate(resolveExchangeRate())
-                .paymentMethod(DEFAULT_PAYMENT_METHOD)
+                .paymentMethod(paymentMethod.name())
+                .availablePaymentMethods(storeSettingsService.getPaymentMethodOptions())
                 .estimatedShipDate(shippingPolicyProperties.calculateEstimatedShipDate(Instant.now()))
                 .refundWindowDays(refundProperties.resolvedWindowDays())
                 .build();
@@ -149,6 +159,8 @@ public class CheckoutServiceImpl implements CheckoutService {
         UserAddress address = loadOwnedValidAddress(request.getShippingAddressId(), userId);
         List<CartItem> selectedItems = loadSelectedCartItems(userId);
         CalculatedCheckout calculated = calculateCheckout(selectedItems);
+        PaymentMethod paymentMethod = resolveAndValidatePaymentMethod(request.getPaymentMethod());
+        boolean isCod = paymentMethod == PaymentMethod.CASH_ON_DELIVERY;
 
         AppliedPromotionResult previewedPromo = null;
         BigDecimal discountAmount = calculated.discountAmount();
@@ -165,13 +177,14 @@ public class CheckoutServiceImpl implements CheckoutService {
 
         Instant now = Instant.now();
         Duration expiryTtl = paymentExpiryProperties.ttlDuration();
-        Instant expiresAt = now.plus(expiryTtl);
+        OrderStatus initialStatus = isCod ? OrderStatus.PROCESSING : OrderStatus.PAYMENT_PENDING;
+        Instant expiresAt = isCod ? null : now.plus(expiryTtl);
 
         Order order = new Order();
         order.setOrderNumber(generateOrderNumber());
         order.setIdempotencyKey(idempotencyKey);
         order.setCustomer(customer);
-        order.setStatus(OrderStatus.PAYMENT_PENDING);
+        order.setStatus(initialStatus);
         order.setPromotionId(previewedPromo != null ? previewedPromo.promotionId() : null);
         order.setSubtotal(calculated.subtotal());
         order.setShippingFee(calculated.shippingFee());
@@ -184,7 +197,7 @@ public class CheckoutServiceImpl implements CheckoutService {
         order.setShippingCity(address.getCity().trim());
         order.setShippingCountry(address.getCountry().trim());
         order.setDestinationLocation(address.getLocation());
-        order.setPaymentMethod(DEFAULT_PAYMENT_METHOD);
+        order.setPaymentMethod(paymentMethod.name());
         order.setPaymentCurrency(DEFAULT_CURRENCY);
         order.setExchangeRate(resolveExchangeRate());
         order.setKhqrExpiresAt(expiresAt);
@@ -216,9 +229,11 @@ public class CheckoutServiceImpl implements CheckoutService {
         OrderStatusHistory initialHistory = new OrderStatusHistory();
         initialHistory.setOrder(savedOrder);
         initialHistory.setFromStatus(null);
-        initialHistory.setToStatus(OrderStatus.PAYMENT_PENDING.name());
+        initialHistory.setToStatus(initialStatus.name());
         initialHistory.setChangedBy(customer);
-        initialHistory.setNote("Order placed; awaiting payment");
+        initialHistory.setNote(isCod
+                ? "Order placed (Cash on Delivery); awaiting fulfillment"
+                : "Order placed; awaiting payment");
         orderStatusHistoryRepository.save(initialHistory);
 
         // Reserve stock atomically inside the same transaction; ConflictException rolls back the order too.
@@ -231,6 +246,11 @@ public class CheckoutServiceImpl implements CheckoutService {
                 expiryTtl
         );
 
+        if (isCod) {
+            inventoryReservationService.consumeByOrderId(savedOrder.getId());
+            createPendingCodPayment(savedOrder);
+        }
+
         String appliedPromoCode = null;
         if (previewedPromo != null) {
             AppliedPromotionResult redeemed = promotionService.redeemPromotionForOrder(
@@ -242,6 +262,44 @@ public class CheckoutServiceImpl implements CheckoutService {
         cartItemRepository.deleteAll(selectedItems);
 
         return toOrderResponse(savedOrder, appliedPromoCode);
+    }
+
+    private PaymentMethod resolveAndValidatePaymentMethod(String requestedMethod) {
+        PaymentMethod resolved;
+        if (StringUtils.hasText(requestedMethod)) {
+            resolved = PaymentMethod.fromValue(requestedMethod);
+        } else {
+            PaymentMethod defaultMethod = storeSettingsService.resolveDefaultPaymentMethod();
+            resolved = defaultMethod != null ? defaultMethod : PaymentMethod.BAKONG_KHQR;
+        }
+
+        if (!storeSettingsService.isPaymentMethodEnabled(resolved)) {
+            throw new ConflictException(
+                    "PAYMENT_METHOD_UNAVAILABLE",
+                    resolved.getLabel() + " is currently unavailable. Please choose another payment method."
+            );
+        }
+        return resolved;
+    }
+
+    private void createPendingCodPayment(Order savedOrder) {
+        PaymentTransaction codPayment = new PaymentTransaction();
+        codPayment.setOrder(savedOrder);
+        codPayment.setProvider(PaymentMethod.CASH_ON_DELIVERY.name());
+        codPayment.setStatus(PaymentStatus.PENDING);
+        codPayment.setAmount(savedOrder.getTotalAmount());
+        codPayment.setCurrency(savedOrder.getPaymentCurrency());
+        codPayment.setExchangeRate(savedOrder.getExchangeRate());
+        codPayment.setBillNumber(savedOrder.getOrderNumber());
+        PaymentTransaction savedPayment = paymentTransactionRepository.save(codPayment);
+
+        PaymentStatusHistory paymentHistory = new PaymentStatusHistory();
+        paymentHistory.setPayment(savedPayment != null ? savedPayment : codPayment);
+        paymentHistory.setFromStatus(null);
+        paymentHistory.setToStatus(PaymentStatus.PENDING.name());
+        paymentHistory.setSource("COD_ORDER_PLACED");
+        paymentHistory.setNote("Cash on Delivery payment pending collection upon delivery");
+        paymentStatusHistoryRepository.save(paymentHistory);
     }
 
     private BigDecimal resolveExchangeRate() {
