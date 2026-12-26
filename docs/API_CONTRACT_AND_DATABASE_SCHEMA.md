@@ -275,9 +275,10 @@ Example `POST /api/v1/address` request (`AddressRequest`):
 
 ### 2.9 Checkout (`CheckoutController`) — Authenticated Active User (UUID Principal)
 
-- **Pricing policy (v1):** Server recalculates authoritative `BigDecimal` prices from catalog (`variant.priceOverride ?? product.basePrice`). Shipping is `$0.00` for subtotals `>= $100.00`, otherwise `$2.50` (`USD`, default payment method `BAKONG_KHQR`, exchange rate `4100.00`).
+- **Pricing policy (v1):** Server recalculates authoritative `BigDecimal` prices from catalog (`variant.priceOverride ?? product.basePrice`). Shipping is `$0.00` for subtotals `>= $100.00`, otherwise `$2.50` (`USD`, default payment method resolved from `store_settings` / env overrides, exchange rate `4100.00`).
+- **Dual payment methods (`BAKONG_KHQR` & `CASH_ON_DELIVERY`):** `CheckoutPreviewRequest` and `PlaceOrderRequest` accept an optional `paymentMethod` (`BAKONG_KHQR` or `CASH_ON_DELIVERY`); `CheckoutPreviewResponse` always returns both options in `availablePaymentMethods` with `enabled`, `isDefault`, and `unavailableReason`. Disabled payment methods return `409 Conflict` (`PAYMENT_METHOD_UNAVAILABLE`). `BAKONG_KHQR` orders enter `PAYMENT_PENDING` with an `ACTIVE` stock reservation and `khqrExpiresAt`; `CASH_ON_DELIVERY` orders enter `PROCESSING` immediately with consumed stock, `khqrExpiresAt = null`, and a `PENDING` COD `PaymentTransaction`.
 - **Ship date & refund policy:** `CheckoutPreviewResponse` and `CheckoutOrderResponse` expose auto-calculated `estimatedShipDate` (`YYYY-MM-DD`, `+2` Mon–Fri business days in `Asia/Phnom_Penh`) and `refundWindowDays` (`7` days).
-- **Idempotency:** `POST /api/v1/checkout/place-order` requires a per-customer idempotency key via `Idempotency-Key` header or `idempotencyKey` body field. Repeated requests with the same key return the existing order without duplicating orders or stock reservations.
+- **Idempotency:** `POST /api/v1/checkout/place-order` requires a per-customer idempotency key via `Idempotency-Key` header or `idempotencyKey` body field. Repeated requests with the same key return the existing order without duplicating orders or stock reservations (and before re-checking payment toggles).
 
 | Method | Path | ID Type | Request / Response | Status |
 |---|---|---|---|---|
@@ -286,7 +287,7 @@ Example `POST /api/v1/address` request (`AddressRequest`):
 
 ### 2.10 Customer Orders (`CustomerOrderController`) — Authenticated Active User (UUID Principal)
 
-`OrderSummaryResponse` includes `estimatedShipDate`, and `OrderDetailResponse` exposes `estimatedShipDate`, `refundWindowDays`, and `refundEligibleUntil` (populated for refund-eligible paid statuses, `null` otherwise; `estimatedShipDate` is `null` on `CANCELLED` and `REFUNDED` orders).
+`OrderSummaryResponse` includes `estimatedShipDate`, and `OrderDetailResponse` exposes `estimatedShipDate`, `refundWindowDays`, and `refundEligibleUntil` (populated for refund-eligible paid statuses on `BAKONG_KHQR` and only when `DELIVERED` anchored on `deliveredAt` for `CASH_ON_DELIVERY`, `null` otherwise; `estimatedShipDate` is `null` on `CANCELLED` and `REFUNDED` orders). Customers may self-cancel `BAKONG_KHQR` orders in `PAYMENT_PENDING`, and `CASH_ON_DELIVERY` orders while in `PROCESSING` (before `READY_FOR_PICKUP`).
 
 | Method | Path | ID Type | Request / Response | Status |
 |---|---|---|---|---|
@@ -311,6 +312,7 @@ Example `POST /api/v1/address` request (`AddressRequest`):
 ### 2.12 Bakong KHQR Payments (`PaymentController`) — Authenticated Active User (UUID Principal)
 
 - **Authoritative verification:** NBC Bakong Open API uses server-side pull verification (`POST /v1/check_transaction_by_md5` with bearer authentication) rather than an unverified webhook callback. `POST /api/v1/payments/khqr/verify/{orderId}` accepts no payment-proof request body; amount, currency, merchant account ID, bill number, and provider transaction ID uniqueness are validated strictly against the provider response before transitioning order status to `PAID`.
+- **Non-KHQR guards:** All KHQR endpoints (`initiate`, `status`, `verify`, and admin `reconcile`) return `400 Bad Request` (`Order payment method is not BAKONG_KHQR.`) for `CASH_ON_DELIVERY` orders. On `deliver` of a `CASH_ON_DELIVERY` order, the `PENDING` COD payment settles automatically to `PAID` (`COD-<orderNumber>`).
 
 | Method | Path | ID Type | Request / Response | Status |
 |---|---|---|---|---|
@@ -348,7 +350,7 @@ Example `POST /api/v1/address` request (`AddressRequest`):
 
 - **Analytics Formulas & Timezone Policy (`ECOM-014` / `#25`):**
   - Default timezone is `Asia/Phnom_Penh` (UTC+7); day boundaries evaluate `[from 00:00:00, (to + 1 day) 00:00:00)` converted to UTC `Instant`. When `from`/`to` are omitted, the window defaults to the trailing 30 days (max window: 366 days).
-  - `grossSales`: `SUM(orders.total_amount)` for recognized paid statuses (`PAID`, `PROCESSING`, `READY_FOR_PICKUP`, `DISPATCHED`, `OUT_FOR_DELIVERY`, `DELIVERED`), excluding `PAYMENT_PENDING`, `CANCELLED`, and `REFUNDED`.
+  - `grossSales`: `SUM(orders.total_amount)` for recognized paid orders — `BAKONG_KHQR` in `PAID`, `PROCESSING`, `READY_FOR_PICKUP`, `DISPATCHED`, `OUT_FOR_DELIVERY`, `DELIVERED`, and `CASH_ON_DELIVERY` only when `DELIVERED` (excluding `PAYMENT_PENDING`, uncollected COD, `CANCELLED`, and `REFUNDED`). Uncollected COD orders remain visible in `totalOrders` and `orderStatusCounts`.
   - `completedRefundAmount`: `SUM(refund_requests.amount)` where `status = 'COMPLETED'` and `completed_at` falls in the requested window.
   - `netSales`: `grossSales - completedRefundAmount`.
   - `averageOrderValue`: `grossSales / paidOrders` (`0.00` when `paidOrders = 0`).
@@ -451,7 +453,7 @@ All `GET` endpoints enforce active, non-deleted, in-stock product eligibility an
 
 ## 3. Planned Endpoints (Not Yet Implemented)
 
-Core commerce scope ends at **Checkout -> Bakong KHQR Payment -> Customer Refund** (`V1`–`V1_8`). The modules below exist in base migrations but are deferred outside the core v1 scope:
+Core commerce scope supports **Checkout -> Bakong KHQR or Cash on Delivery -> Customer Refund** (`V1`–`V1_11`). The modules below exist in base migrations but are deferred outside the core v1 scope:
 
 | Module | Planned Paths / Scope | Target Backlog Issue | Status |
 |---|---|---|---|
