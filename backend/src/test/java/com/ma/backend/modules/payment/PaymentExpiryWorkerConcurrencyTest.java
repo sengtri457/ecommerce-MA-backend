@@ -6,6 +6,7 @@ import com.ma.backend.modules.inventory.service.InventoryReservationService;
 import com.ma.backend.modules.payment.client.BakongApiClient;
 import com.ma.backend.modules.payment.client.BakongTransactionCheckResult;
 import com.ma.backend.modules.payment.dto.PaymentExpiryRunSummary;
+import com.ma.backend.modules.payment.enums.PaymentStatus;
 import com.ma.backend.modules.payment.service.BakongPaymentService;
 import com.ma.backend.modules.payment.service.PaymentExpiryService;
 import org.junit.jupiter.api.AfterEach;
@@ -303,11 +304,56 @@ class PaymentExpiryWorkerConcurrencyTest {
         assertEquals(10, currentStock());
     }
 
-    private UUID overdueOrderWithReservation(String orderNumber) {
+    @Test
+    void paymentMadeWithAnOlderQrStillPaysTheOrder() {
+        UUID orderId = overdueOrderWithReservation("MA-OLDQR-1009");
+        UUID olderPaymentId = UUID.randomUUID();
+        insertPayment(olderPaymentId, orderId, "FAILED", Instant.now().minusSeconds(120));
+        jdbcTemplate.update(
+                "UPDATE payment_transactions SET created_at = ? WHERE id = ?",
+                Timestamp.from(Instant.now().minusSeconds(240)),
+                olderPaymentId
+        );
+        String olderMd5 = jdbcTemplate.queryForObject(
+                "SELECT khqr_md5 FROM payment_transactions WHERE id = ?", String.class, olderPaymentId);
+        doReturn(paid("100.00")).when(bakongApiClient).checkTransactionByMd5(olderMd5);
+
+        paymentExpiryService.processExpiredOrders(Instant.now());
+
+        assertEquals("PAID", orderStatus(orderId));
+        assertEquals("PAID", jdbcTemplate.queryForObject(
+                "SELECT status FROM payment_transactions WHERE id = ?", String.class, olderPaymentId));
+        assertEquals(PaymentStatus.PAID, bakongPaymentService.getAdminPaymentDetail(orderId).getPaymentStatus());
+    }
+
+    @Test
+    void ordersBakongKeepsRejectingDoNotBlockTheOthers() {
+        doThrow(new PaymentProviderException("Malformed answer")).when(bakongApiClient).checkTransactionByMd5(any());
+        for (int i = 0; i < 3; i++) {
+            insertOverdueOrder("MA-STUCK-" + i);
+        }
+        UUID healthyOrderId = overdueOrderWithReservation("MA-HEALTHY-1010");
+        String healthyMd5 = jdbcTemplate.queryForObject(
+                "SELECT khqr_md5 FROM payment_transactions WHERE order_id = ?", String.class, healthyOrderId);
+        doReturn(notFound()).when(bakongApiClient).checkTransactionByMd5(healthyMd5);
+
+        for (int sweep = 0; sweep < 60 && !"CANCELLED".equals(orderStatus(healthyOrderId)); sweep++) {
+            paymentExpiryService.processExpiredOrders(Instant.now());
+        }
+
+        assertEquals("CANCELLED", orderStatus(healthyOrderId));
+    }
+
+    private UUID insertOverdueOrder(String orderNumber) {
         UUID orderId = UUID.randomUUID();
         Instant expiredAt = Instant.now().minusSeconds(120);
         insertOrder(orderId, orderNumber, "PAYMENT_PENDING", expiredAt);
         insertPayment(UUID.randomUUID(), orderId, "PENDING", expiredAt);
+        return orderId;
+    }
+
+    private UUID overdueOrderWithReservation(String orderNumber) {
+        UUID orderId = insertOverdueOrder(orderNumber);
         reservationService.reserveStock(
                 "res-" + orderNumber,
                 userId,
@@ -317,7 +363,7 @@ class PaymentExpiryWorkerConcurrencyTest {
         );
         jdbcTemplate.update(
                 "UPDATE inventory_reservations SET expires_at = ? WHERE order_id = ?",
-                Timestamp.from(expiredAt),
+                Timestamp.from(Instant.now().minusSeconds(120)),
                 orderId
         );
         return orderId;
@@ -333,7 +379,7 @@ class PaymentExpiryWorkerConcurrencyTest {
     private static BakongTransactionCheckResult paid(String amount) {
         return new BakongTransactionCheckResult(
                 BakongTransactionCheckResult.Outcome.PAID, 0, "Success", "tx-late-1",
-                "dara@aclb", "ma_atelier@bkrt", "USD", new BigDecimal(amount), null, 1L, 2L
+                "dara@aclb", "ma_atelier@bkrt", "USD", new BigDecimal(amount), "100FT36931627892", 1L, 2L
         );
     }
 

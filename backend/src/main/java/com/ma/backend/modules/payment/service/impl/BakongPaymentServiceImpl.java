@@ -242,7 +242,8 @@ public class BakongPaymentServiceImpl implements BakongPaymentService {
         }
         Order order = orderRepository.findById(orderId)
                 .orElseThrow(() -> new ResourceNotFoundException("Order not found."));
-        PaymentTransaction latest = paymentTransactionRepository.findFirstByOrderIdOrderByCreatedAtDesc(order.getId())
+        PaymentTransaction latest = paymentTransactionRepository.findByOrderIdAndStatus(order.getId(), PaymentStatus.PAID)
+                .or(() -> paymentTransactionRepository.findFirstByOrderIdOrderByCreatedAtDesc(order.getId()))
                 .orElseThrow(() -> new ResourceNotFoundException("Payment not found for order."));
         return toAdminDetailResponse(latest, order.getStatus());
     }
@@ -289,12 +290,34 @@ public class BakongPaymentServiceImpl implements BakongPaymentService {
             return new VerificationOutcome(payment, order.getStatus());
         }
 
-        Instant now = Instant.now();
-        boolean orderCancelled = order.getStatus() == OrderStatus.CANCELLED;
-        if (order.getStatus() != OrderStatus.PAYMENT_PENDING && !orderCancelled) {
+        if (order.getStatus() != OrderStatus.PAYMENT_PENDING && order.getStatus() != OrderStatus.CANCELLED) {
             throw new ConflictException("Order is not awaiting payment.");
         }
+        if (!recheckClosedPayment) {
+            return checkWithBakong(order, payment, source);
+        }
 
+        // The customer may have paid an older QR of this order, so ask about every one of them.
+        PaymentVerificationMismatchException mismatch = null;
+        for (PaymentTransaction candidate : paymentTransactionRepository.findByOrderIdForUpdate(order.getId())) {
+            try {
+                VerificationOutcome outcome = checkWithBakong(order, candidate, source);
+                if (outcome.payment().getStatus() == PaymentStatus.PAID) {
+                    return outcome;
+                }
+            } catch (PaymentVerificationMismatchException ex) {
+                mismatch = ex;
+            }
+        }
+        if (mismatch != null) {
+            throw mismatch;
+        }
+        return new VerificationOutcome(payment, order.getStatus());
+    }
+
+    private VerificationOutcome checkWithBakong(Order order, PaymentTransaction payment, String source) {
+        Instant now = Instant.now();
+        boolean orderCancelled = order.getStatus() == OrderStatus.CANCELLED;
         BakongTransactionCheckResult result = bakongApiClient.checkTransactionByMd5(payment.getKhqrMd5());
         if (result.outcome() == BakongTransactionCheckResult.Outcome.NOT_FOUND) {
             if (payment.getStatus() == PaymentStatus.PENDING) {
@@ -377,10 +400,7 @@ public class BakongPaymentServiceImpl implements BakongPaymentService {
         if (result.amount() == null || result.amount().compareTo(payment.getAmount()) != 0) {
             return "Payment amount mismatch.";
         }
-        if (StringUtils.hasText(result.externalRef())
-                && !payment.getBillNumber().equalsIgnoreCase(result.externalRef().trim())) {
-            return "Order bill reference mismatch.";
-        }
+        // externalRef is the paying bank's own reference, not our order number; the MD5 already ties the QR to the order.
         return null;
     }
 
@@ -421,7 +441,10 @@ public class BakongPaymentServiceImpl implements BakongPaymentService {
         if (locked.isEmpty()) {
             throw new ResourceNotFoundException("Payment not found for order.");
         }
-        return locked.getFirst();
+        return locked.stream()
+                .filter(p -> p.getStatus() == PaymentStatus.PAID)
+                .findFirst()
+                .orElseGet(locked::getFirst);
     }
 
     private BigDecimal computePayableAmount(Order order) {

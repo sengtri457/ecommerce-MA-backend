@@ -277,7 +277,7 @@ class BakongPaymentServiceImplTest {
     }
 
     @Test
-    void verifyCustomerPaymentRejectsAmountCurrencyMerchantReferenceMismatchAndReplay() {
+    void verifyCustomerPaymentRejectsAmountCurrencyMerchantMismatchAndReplay() {
         UUID customerId = UUID.randomUUID();
         UUID orderId = UUID.randomUUID();
         User customer = activeUser(customerId);
@@ -315,16 +315,6 @@ class BakongPaymentServiceImplTest {
         when(bakongApiClient.checkTransactionByMd5(tx3.getKhqrMd5())).thenReturn(new BakongTransactionCheckResult(
                 BakongTransactionCheckResult.Outcome.PAID, 0, "Success", "tx-3",
                 "dara@aclb", "attacker@bkrt", "USD", new BigDecimal("102.50"), order.getOrderNumber(), 1L, 2L
-        ));
-        assertThrows(ConflictException.class, () -> paymentService.verifyCustomerPayment(orderId));
-
-        // ExternalRef mismatch
-        PaymentTransaction tx4 = pendingTx(order, Instant.now().plusSeconds(600));
-        when(paymentTransactionRepository.findByOrderIdForUpdate(orderId)).thenReturn(List.of(tx4));
-        when(paymentTransactionRepository.findByProviderTransactionId("tx-4")).thenReturn(Optional.empty());
-        when(bakongApiClient.checkTransactionByMd5(tx4.getKhqrMd5())).thenReturn(new BakongTransactionCheckResult(
-                BakongTransactionCheckResult.Outcome.PAID, 0, "Success", "tx-4",
-                "dara@aclb", "ma_atelier@bkrt", "USD", new BigDecimal("102.50"), "OTHER-ORDER", 1L, 2L
         ));
         assertThrows(ConflictException.class, () -> paymentService.verifyCustomerPayment(orderId));
 

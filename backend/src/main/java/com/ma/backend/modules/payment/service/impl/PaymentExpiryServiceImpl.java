@@ -26,6 +26,8 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 
@@ -54,11 +56,13 @@ public class PaymentExpiryServiceImpl implements PaymentExpiryService {
         Instant cutoff = effectiveNow.minus(properties.graceDuration());
         int batchSize = properties.getBatchSize() > 0 ? properties.getBatchSize() : 50;
 
-        List<UUID> candidateIds = orderRepository.findExpiredPendingOrderIds(
+        List<UUID> candidateIds = new ArrayList<>(orderRepository.findExpiredPendingOrderIds(
                 OrderStatus.PAYMENT_PENDING,
                 cutoff,
                 PageRequest.of(0, batchSize)
-        );
+        ));
+        // Random order, so a few orders Bakong always rejects cannot use up every sweep's failure limit.
+        Collections.shuffle(candidateIds);
 
         int expired = 0;
         int skipped = 0;

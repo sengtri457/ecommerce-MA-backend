@@ -11,10 +11,10 @@ Each candidate order (`status = 'PAYMENT_PENDING'` and `khqr_expires_at < now - 
 
 1. Lock `orders` row (`SELECT ... FOR UPDATE`). Re-verify `status == PAYMENT_PENDING` and `khqrExpiresAt < cutoff` under lock; skip immediately if already `PAID`, `CANCELLED`, or still within the grace window.
 2. Lock `payment_transactions` rows (`findByOrderIdForUpdate`). Skip if any row is already `PAID`.
-3. If the order has a payment, ask Bakong one last time (`BakongPaymentService.confirmPaidBeforeExpiry`):
+3. If the order has a payment, ask Bakong one last time about each of its QR codes (`BakongPaymentService.confirmPaidBeforeExpiry`):
    - **Paid:** the payment and order become `PAID` and the reservation is consumed, even though it is past its `expires_at`.
    - **Not found, failed or mismatched** (for example a wrong amount): the order expires as below.
-   - **Bakong unavailable:** nothing changes; the order keeps its stock and is asked again on the next sweep, with no time limit. After 3 such failures the sweep stops asking, so an outage does not cost one timeout per order. An admin can still cancel a waiting order by hand.
+   - **Bakong unavailable:** nothing changes; the order keeps its stock and is asked again on the next sweep, with no time limit. After 3 such failures the sweep stops asking, so an outage does not cost one timeout per order; orders are taken in random order so stuck ones cannot block the rest. An admin can still cancel a waiting order by hand.
    - **No Bakong token configured:** the order expires without asking (a warning is logged).
 4. Transition `PENDING` rows to `EXPIRED` and append `payment_status_history` (`EXPIRY_WORKER`).
 5. Invoke `OrderService.expireUnpaidOrder(orderId, reason)`:

@@ -28,7 +28,8 @@ When a payment is confirmed after its order was `CANCELLED`, the payment becomes
   3. `data.toAccountId` matches `merchant_account_id`.
   4. `data.currency` matches the payment currency.
   5. `data.amount` equals the exact order payable amount (`compareTo == 0`).
-  6. If `data.externalRef` is returned, it matches `bill_number` (`order.orderNumber`).
+  6. `data.externalRef` is not compared: it is the paying bank's own reference (for example `100FT...`), and the MD5 already ties the payment to one order.
+- Admin reconcile and the expiry worker ask about every KHQR generated for the order, not only the newest one.
 - **Atomic order coordination:** Lock ordering is always `Order` (`findByIdForUpdate`) -> `PaymentTransaction` (`findByOrderIdForUpdate`). On valid confirmation, `BakongPaymentServiceImpl` marks the payment `PAID` and invokes `OrderService.markOrderPaid` in the same transaction, consuming active `inventory_reservations` and transitioning the order to `PAID`.
 - **Metadata redaction:** `PaymentMetadataRedactor` masks `fromAccountId` (e.g., `da***@aclb`) and excludes bearer tokens and raw HTTP headers from `redacted_provider_metadata` and exception messages.
 - **Response envelope & transient retry handling:** `HttpBakongApiClient` parses both `responseCode` (`0` = success, `1` = fail) and `errorCode` (`1` = not found, `3` = failed, `6` = unauthorized, `9` = cannot connect, `17` = rate limited, `20` = service unavailable), handles floating-point timestamps (`createdDateMs` / `acknowledgedDateMs`), retries transient HTTP `429`/`502`/`503`/`504` responses with bounded backoff (`bakong.api.max-retries`, `bakong.api.retry-backoff-ms`), logs sanitized upstream `errorCode`/message without exposing tokens, and forwards a bounded `Retry-After` header on `503 PAYMENT_PROVIDER_ERROR` responses.
