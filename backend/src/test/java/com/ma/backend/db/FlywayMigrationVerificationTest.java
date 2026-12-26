@@ -106,6 +106,7 @@ class FlywayMigrationVerificationTest {
         assertTrue(migrations.containsKey("V1_8__refund_requests_and_payment_refund_status.sql"));
         assertTrue(migrations.containsKey("V1_9__analytics_reporting_indexes.sql"));
         assertTrue(migrations.containsKey("V1_10__recommendations_and_events.sql"));
+        assertTrue(migrations.containsKey("V1_11__payment_methods_and_cod.sql"));
 
         List<MigrationVersion> versions = new ArrayList<>();
         Set<MigrationVersion> seen = new HashSet<>();
@@ -279,6 +280,29 @@ class FlywayMigrationVerificationTest {
         );
         for (String token : expectedTokens) {
             assertTrue(v110.contains(token), "V1_10 missing expected token: " + token);
+        }
+    }
+
+    @Test
+    void v111MigrationAddsPaymentMethodTogglesAndCodSupport() throws IOException {
+        String v111 = loadMigrations().get("V1_11__payment_methods_and_cod.sql");
+        assertNotNull(v111);
+        List<String> expectedTokens = List.of(
+                "bakong_khqr_enabled",
+                "cash_on_delivery_enabled",
+                "default_payment_method",
+                "chk_store_settings_default_payment_method",
+                "chk_store_settings_at_least_one_payment_method",
+                "chk_orders_payment_method_valid",
+                "ALTER COLUMN merchant_account_id DROP NOT NULL",
+                "ALTER COLUMN khqr_payload DROP NOT NULL",
+                "ALTER COLUMN khqr_md5 DROP NOT NULL",
+                "ALTER COLUMN expires_at DROP NOT NULL",
+                "chk_payment_tx_provider_valid",
+                "chk_payment_tx_khqr_fields_required"
+        );
+        for (String token : expectedTokens) {
+            assertTrue(v111.contains(token), "V1_11 missing expected token: " + token);
         }
     }
 
