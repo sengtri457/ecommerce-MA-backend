@@ -34,6 +34,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -155,10 +156,12 @@ class PaymentControllerTest {
 
         UUID failedOrderId = UUID.randomUUID();
         when(bakongPaymentService.verifyCustomerPayment(failedOrderId))
-                .thenThrow(new PaymentProviderException("Bakong API unavailable"));
+                .thenThrow(new PaymentProviderException("Bakong API returned HTTP status 503 (errorCode=20).", 503, 5L, null));
         mockMvc.perform(post("/api/v1/payments/khqr/verify/{orderId}", failedOrderId))
                 .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.error").value("PAYMENT_PROVIDER_ERROR"));
+                .andExpect(header().string("Retry-After", "5"))
+                .andExpect(jsonPath("$.error").value("PAYMENT_PROVIDER_ERROR"))
+                .andExpect(jsonPath("$.message").value("Payment provider verification is temporarily unavailable."));
 
         UUID conflictOrderId = UUID.randomUUID();
         when(bakongPaymentService.verifyCustomerPayment(conflictOrderId))

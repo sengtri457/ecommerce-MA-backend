@@ -29,6 +29,7 @@ Every state transition writes an immutable audit entry in `payment_status_histor
   6. If `data.externalRef` is returned, it matches `bill_number` (`order.orderNumber`).
 - **Atomic order coordination:** Lock ordering is always `Order` (`findByIdForUpdate`) -> `PaymentTransaction` (`findByOrderIdForUpdate`). On valid confirmation, `BakongPaymentServiceImpl` marks the payment `PAID` and invokes `OrderService.markOrderPaid` in the same transaction, consuming active `inventory_reservations` and transitioning the order to `PAID`.
 - **Metadata redaction:** `PaymentMetadataRedactor` masks `fromAccountId` (e.g., `da***@aclb`) and excludes bearer tokens and raw HTTP headers from `redacted_provider_metadata` and exception messages.
+- **Response envelope & transient retry handling:** `HttpBakongApiClient` parses both `responseCode` (`0` = success, `1` = fail) and `errorCode` (`1` = not found, `3` = failed, `6` = unauthorized, `9` = cannot connect, `17` = rate limited, `20` = service unavailable), handles floating-point timestamps (`createdDateMs` / `acknowledgedDateMs`), retries transient HTTP `429`/`502`/`503`/`504` responses with bounded backoff (`bakong.api.max-retries`, `bakong.api.retry-backoff-ms`), logs sanitized upstream `errorCode`/message without exposing tokens, and forwards a bounded `Retry-After` header on `503 PAYMENT_PROVIDER_ERROR` responses.
 
 ## 4. Configuration (`BakongProperties`)
 
@@ -36,6 +37,9 @@ Every state transition writes an immutable audit entry in `payment_status_histor
 |---|---|---|---|
 | `BAKONG_API_BASE_URL` | `bakong.api.base-url` | `https://api-bakong.nbc.gov.kh` | NBC Bakong Open API base URL |
 | `BAKONG_API_TOKEN` | `bakong.api.token` | *(empty)* | Bearer token for authoritative MD5 checks |
+| `BAKONG_API_USER_AGENT` | `bakong.api.user-agent` | `Mozilla/5.0 (compatible; MA-Ecommerce-Backend/1.0)` | Optional HTTP `User-Agent` header for Bakong requests |
+| `BAKONG_API_MAX_RETRIES` | `bakong.api.max-retries` | `1` | Bounded retry count for transient HTTP `429`/`502`/`503`/`504` responses |
+| `BAKONG_API_RETRY_BACKOFF_MS` | `bakong.api.retry-backoff-ms` | `500` | Base retry backoff in milliseconds (capped at 2000 ms per sleep) |
 | `BAKONG_MERCHANT_ACCOUNT_ID` | `bakong.khqr.merchant-account-id` | `ma_atelier@bkrt` | Merchant Bakong account ID |
 | `BAKONG_ACCOUNT_TYPE` | `bakong.khqr.account-type` | `INDIVIDUAL` | `INDIVIDUAL` (Tag 29) or `MERCHANT` (Tag 30) |
 | `BAKONG_MERCHANT_NAME` | `bakong.khqr.merchant-name` | `MA Atelier` | Merchant display name (Tag 59) |
