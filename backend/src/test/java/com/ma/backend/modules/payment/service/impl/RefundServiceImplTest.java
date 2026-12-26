@@ -22,6 +22,7 @@ import com.ma.backend.modules.payment.dto.response.RefundResponse;
 import com.ma.backend.modules.payment.entity.PaymentStatusHistory;
 import com.ma.backend.modules.payment.entity.PaymentTransaction;
 import com.ma.backend.modules.payment.entity.RefundRequest;
+import com.ma.backend.modules.payment.enums.PaymentMethod;
 import com.ma.backend.modules.payment.enums.PaymentStatus;
 import com.ma.backend.modules.payment.enums.RefundStatus;
 import com.ma.backend.modules.payment.repository.PaymentStatusHistoryRepository;
@@ -256,6 +257,56 @@ class RefundServiceImplTest {
 
         assertThrows(ResourceNotFoundException.class, () -> refundService.getCustomerOrderRefund(orderId));
         verify(refundRequestRepository, never()).findFirstByOrderIdOrderByCreatedAtDesc(any());
+    }
+
+    @Test
+    void submitCustomerRefundRequestRejectsUndeliveredCodAndAllowsDeliveredCod() {
+        UUID customerId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        User customer = user(customerId, Role.ROLE_CUSTOMER);
+        ProductVariant variant = variant(UUID.randomUUID(), 3);
+        Order codOrder = paidOrder(orderId, customer, variant, 2);
+        codOrder.setPaymentMethod(PaymentMethod.CASH_ON_DELIVERY.name());
+        codOrder.setStatus(OrderStatus.PROCESSING);
+
+        PaymentTransaction paidTx = paidTx(codOrder, null);
+
+        when(currentUserService.getUserId()).thenReturn(customerId);
+        when(userRepository.findByIdForUpdate(customerId)).thenReturn(Optional.of(customer));
+        when(refundRequestRepository.findByCustomerIdAndIdempotencyKey(customerId, "cod-ref-1"))
+                .thenReturn(Optional.empty());
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(codOrder));
+
+        CreateRefundRequest request = new CreateRefundRequest();
+        request.setReason("Defective item");
+
+        assertThrows(ConflictException.class,
+                () -> refundService.submitCustomerRefundRequest(orderId, request, "cod-ref-1"));
+
+        codOrder.setStatus(OrderStatus.DELIVERED);
+        codOrder.setDeliveredAt(Instant.now());
+        when(refundRequestRepository.existsByOrderIdAndStatusIn(eqActiveStatuses(), anyListOfStatuses()))
+                .thenReturn(false);
+        when(paymentTransactionRepository.findByOrderIdForUpdate(orderId)).thenReturn(List.of(paidTx));
+
+        RefundResponse created = refundService.submitCustomerRefundRequest(orderId, request, "cod-ref-1");
+        assertEquals(RefundStatus.REQUESTED, created.getStatus());
+        assertEquals(new BigDecimal("100.00"), created.getAmount());
+    }
+
+    @Test
+    void completeDirectAdminRefundRejectsUndeliveredCodOrder() {
+        User admin = user(UUID.randomUUID(), Role.ROLE_ADMIN);
+        User customer = user(UUID.randomUUID(), Role.ROLE_CUSTOMER);
+        ProductVariant variant = variant(UUID.randomUUID(), 3);
+        Order codOrder = paidOrder(UUID.randomUUID(), customer, variant, 2);
+        codOrder.setPaymentMethod(PaymentMethod.CASH_ON_DELIVERY.name());
+        codOrder.setStatus(OrderStatus.PROCESSING);
+
+        assertThrows(ConflictException.class,
+                () -> refundService.completeDirectAdminRefund(codOrder, admin, "Try refund early"));
+        verify(paymentTransactionRepository, never()).findByOrderIdForUpdate(any());
+        verify(refundRequestRepository, never()).save(any());
     }
 
     private UUID eqActiveStatuses() {

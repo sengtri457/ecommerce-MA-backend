@@ -4,6 +4,8 @@ import com.ma.backend.common.exception.ConflictException;
 import com.ma.backend.common.exception.ResourceNotFoundException;
 import com.ma.backend.common.exception.UnauthorizedException;
 import com.ma.backend.config.ShippingPolicyProperties;
+import com.ma.backend.modules.catalog.entity.ProductVariant;
+import com.ma.backend.modules.catalog.repository.ProductVariantRepository;
 import com.ma.backend.modules.inventory.dto.InventoryReservationSummary;
 import com.ma.backend.modules.inventory.enums.ReservationStatus;
 import com.ma.backend.modules.inventory.service.InventoryReservationService;
@@ -15,6 +17,7 @@ import com.ma.backend.modules.order.dto.response.OrderStatusHistoryResponse;
 import com.ma.backend.modules.order.dto.response.OrderSummaryResponse;
 import com.ma.backend.modules.order.dto.response.ShippingAddressSnapshotResponse;
 import com.ma.backend.modules.order.entity.Order;
+import com.ma.backend.modules.order.entity.OrderItem;
 import com.ma.backend.modules.order.entity.OrderStatusHistory;
 import com.ma.backend.modules.order.enums.OrderStatus;
 import com.ma.backend.modules.order.repository.OrderRepository;
@@ -24,6 +27,7 @@ import com.ma.backend.modules.order.service.OrderStatusTransitionPolicy;
 import com.ma.backend.modules.payment.config.RefundProperties;
 import com.ma.backend.modules.payment.entity.PaymentStatusHistory;
 import com.ma.backend.modules.payment.entity.PaymentTransaction;
+import com.ma.backend.modules.payment.enums.PaymentMethod;
 import com.ma.backend.modules.payment.enums.PaymentStatus;
 import com.ma.backend.modules.payment.repository.PaymentStatusHistoryRepository;
 import com.ma.backend.modules.payment.repository.PaymentTransactionRepository;
@@ -46,11 +50,14 @@ import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 
 @Service
@@ -62,6 +69,10 @@ public class OrderServiceImpl implements OrderService {
             OrderStatus.PROCESSING,
             OrderStatus.READY_FOR_PICKUP,
             OrderStatus.DELIVERED
+    );
+    private static final Set<OrderStatus> UNSHIPPED_COD_CANCEL_RESTOCK_STATUSES = EnumSet.of(
+            OrderStatus.PROCESSING,
+            OrderStatus.READY_FOR_PICKUP
     );
 
     private final OrderRepository orderRepository;
@@ -76,6 +87,7 @@ public class OrderServiceImpl implements OrderService {
     private final PromotionService promotionService;
     private final ShippingPolicyProperties shippingPolicyProperties;
     private final RefundProperties refundProperties;
+    private final ProductVariantRepository productVariantRepository;
 
     @Override
     @Transactional(readOnly = true)
@@ -104,7 +116,14 @@ public class OrderServiceImpl implements OrderService {
         if (!order.getCustomer().getId().equals(customer.getId())) {
             throw new ResourceNotFoundException("Order not found.");
         }
-        if (order.getStatus() != OrderStatus.PAYMENT_PENDING) {
+        boolean isCod = isCashOnDelivery(order);
+        if (isCod) {
+            if (order.getStatus() != OrderStatus.PROCESSING) {
+                throw new ConflictException(
+                        "Cash on Delivery orders can only be cancelled by the customer while processing (before ready for pickup)."
+                );
+            }
+        } else if (order.getStatus() != OrderStatus.PAYMENT_PENDING) {
             throw new ConflictException("Orders can only be cancelled by the customer while payment is pending.");
         }
 
@@ -112,7 +131,11 @@ public class OrderServiceImpl implements OrderService {
         transitionPolicy.assertCanTransition(previous, OrderStatus.CANCELLED);
 
         String reason = extractNote(request, "Cancelled by customer");
-        releaseActiveReservationsIfPresent(order.getId(), reason);
+        if (isCod && UNSHIPPED_COD_CANCEL_RESTOCK_STATUSES.contains(previous)) {
+            restockOrderItems(order);
+        } else {
+            releaseActiveReservationsIfPresent(order.getId(), reason);
+        }
         if (order.getPromotionId() != null) {
             promotionService.releaseUsageForOrder(order.getId());
         }
@@ -180,7 +203,11 @@ public class OrderServiceImpl implements OrderService {
         transitionPolicy.assertCanTransition(previous, OrderStatus.CANCELLED);
 
         String reason = extractNote(request, "Cancelled by administrator");
-        releaseActiveReservationsIfPresent(order.getId(), reason);
+        if (isCashOnDelivery(order) && UNSHIPPED_COD_CANCEL_RESTOCK_STATUSES.contains(previous)) {
+            restockOrderItems(order);
+        } else {
+            releaseActiveReservationsIfPresent(order.getId(), reason);
+        }
         if (order.getPromotionId() != null) {
             promotionService.releaseUsageForOrder(order.getId());
         }
@@ -201,6 +228,11 @@ public class OrderServiceImpl implements OrderService {
 
         OrderStatus previous = order.getStatus();
         transitionPolicy.assertCanTransition(previous, OrderStatus.REFUNDED);
+        if (isCashOnDelivery(order) && previous != OrderStatus.DELIVERED) {
+            throw new ConflictException(
+                    "Cash on Delivery orders cannot be refunded before delivery; cancel the order instead."
+            );
+        }
 
         String note = extractNote(request, "Order refunded");
         refundService.completeDirectAdminRefund(order, admin, note);
@@ -271,6 +303,9 @@ public class OrderServiceImpl implements OrderService {
         if (targetStatus == OrderStatus.DELIVERED && order.getDeliveredAt() == null) {
             order.setDeliveredAt(now);
         }
+        if (targetStatus == OrderStatus.DELIVERED && isCashOnDelivery(order)) {
+            settleCodPaymentOnDelivery(order, now, note);
+        }
 
         order.setStatus(targetStatus);
         Order saved = orderRepository.save(order);
@@ -312,7 +347,7 @@ public class OrderServiceImpl implements OrderService {
             PaymentTransaction saved = paymentTransactionRepository.save(payment);
 
             PaymentStatusHistory entry = new PaymentStatusHistory();
-            entry.setPayment(saved);
+            entry.setPayment(saved != null ? saved : payment);
             entry.setFromStatus(PaymentStatus.PENDING.name());
             entry.setToStatus(targetStatus.name());
             entry.setSource(source);
@@ -458,9 +493,17 @@ public class OrderServiceImpl implements OrderService {
         LocalDate estimatedShipDate = isShipDateApplicable(order.getStatus())
                 ? shippingPolicyProperties.calculateEstimatedShipDate(paidAt)
                 : null;
-        Instant refundEligibleUntil = (REFUND_ELIGIBLE_STATUSES.contains(order.getStatus()) && paidAt != null)
-                ? paidAt.plus(refundProperties.windowDuration())
-                : null;
+        Instant refundEligibleUntil;
+        if (isCashOnDelivery(order)) {
+            Instant codAnchor = order.getDeliveredAt();
+            refundEligibleUntil = (order.getStatus() == OrderStatus.DELIVERED && codAnchor != null)
+                    ? codAnchor.plus(refundProperties.windowDuration())
+                    : null;
+        } else {
+            refundEligibleUntil = (REFUND_ELIGIBLE_STATUSES.contains(order.getStatus()) && paidAt != null)
+                    ? paidAt.plus(refundProperties.windowDuration())
+                    : null;
+        }
 
         return OrderDetailResponse.builder()
                 .orderId(order.getId())
@@ -493,5 +536,85 @@ public class OrderServiceImpl implements OrderService {
 
     private boolean isShipDateApplicable(OrderStatus status) {
         return status != null && status != OrderStatus.CANCELLED && status != OrderStatus.REFUNDED;
+    }
+
+    private boolean isCashOnDelivery(Order order) {
+        return order != null
+                && PaymentMethod.CASH_ON_DELIVERY.name().equalsIgnoreCase(order.getPaymentMethod());
+    }
+
+    private void settleCodPaymentOnDelivery(Order order, Instant now, String note) {
+        List<PaymentTransaction> lockedPayments = paymentTransactionRepository.findByOrderIdForUpdate(order.getId());
+        PaymentTransaction alreadyPaid = lockedPayments == null ? null : lockedPayments.stream()
+                .filter(p -> p.getStatus() == PaymentStatus.PAID)
+                .findFirst()
+                .orElse(null);
+        if (alreadyPaid != null) {
+            if (!StringUtils.hasText(order.getPaymentTransactionId())
+                    && StringUtils.hasText(alreadyPaid.getProviderTransactionId())) {
+                order.setPaymentTransactionId(alreadyPaid.getProviderTransactionId());
+            }
+            return;
+        }
+
+        String codTxRef = "COD-" + order.getOrderNumber();
+        PaymentTransaction codTx = lockedPayments == null ? null : lockedPayments.stream()
+                .filter(p -> p.getStatus() == PaymentStatus.PENDING)
+                .findFirst()
+                .orElse(null);
+        String previousStatus;
+        if (codTx == null) {
+            codTx = new PaymentTransaction();
+            codTx.setOrder(order);
+            codTx.setProvider(PaymentMethod.CASH_ON_DELIVERY.name());
+            codTx.setAmount(order.getTotalAmount());
+            codTx.setCurrency(order.getPaymentCurrency());
+            codTx.setExchangeRate(order.getExchangeRate());
+            codTx.setBillNumber(order.getOrderNumber());
+            previousStatus = null;
+        } else {
+            previousStatus = codTx.getStatus().name();
+        }
+
+        codTx.setStatus(PaymentStatus.PAID);
+        codTx.setProviderTransactionId(codTxRef);
+        codTx.setVerifiedAt(now);
+        codTx.setFailedAt(null);
+        codTx.setFailureReason(null);
+        PaymentTransaction savedTx = paymentTransactionRepository.save(codTx);
+
+        PaymentStatusHistory paymentHistory = new PaymentStatusHistory();
+        paymentHistory.setPayment(savedTx != null ? savedTx : codTx);
+        paymentHistory.setFromStatus(previousStatus);
+        paymentHistory.setToStatus(PaymentStatus.PAID.name());
+        paymentHistory.setSource("COD_DELIVERED");
+        paymentHistory.setNote(StringUtils.hasText(note)
+                ? "Cash on Delivery collected upon delivery: " + note
+                : "Cash on Delivery collected upon delivery");
+        paymentStatusHistoryRepository.save(paymentHistory);
+
+        order.setPaymentTransactionId(codTxRef);
+    }
+
+    private void restockOrderItems(Order order) {
+        if (order.getItems() == null || order.getItems().isEmpty()) {
+            return;
+        }
+        Map<UUID, Integer> qtyByVariant = new TreeMap<>(Comparator.comparing(UUID::toString));
+        for (OrderItem item : order.getItems()) {
+            if (item.getVariant() != null
+                    && item.getVariant().getId() != null
+                    && item.getQuantity() != null
+                    && item.getQuantity() > 0) {
+                qtyByVariant.merge(item.getVariant().getId(), item.getQuantity(), Integer::sum);
+            }
+        }
+        for (Map.Entry<UUID, Integer> entry : qtyByVariant.entrySet()) {
+            ProductVariant variant = productVariantRepository.findByIdForUpdate(entry.getKey())
+                    .orElseThrow(() -> new ResourceNotFoundException("Product variant not found."));
+            int currentStock = variant.getStockQuantity() != null ? variant.getStockQuantity() : 0;
+            variant.setStockQuantity(currentStock + entry.getValue());
+            productVariantRepository.save(variant);
+        }
     }
 }

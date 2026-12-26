@@ -23,6 +23,7 @@ import com.ma.backend.modules.payment.dto.response.RefundResponse;
 import com.ma.backend.modules.payment.entity.PaymentStatusHistory;
 import com.ma.backend.modules.payment.entity.PaymentTransaction;
 import com.ma.backend.modules.payment.entity.RefundRequest;
+import com.ma.backend.modules.payment.enums.PaymentMethod;
 import com.ma.backend.modules.payment.enums.PaymentStatus;
 import com.ma.backend.modules.payment.enums.RefundStatus;
 import com.ma.backend.modules.payment.repository.PaymentStatusHistoryRepository;
@@ -118,6 +119,12 @@ public class RefundServiceImpl implements RefundService {
         if (!ELIGIBLE_CUSTOMER_REFUND_STATUSES.contains(order.getStatus())) {
             throw new ConflictException("Order status " + order.getStatus() + " is not eligible for a refund request.");
         }
+        if (PaymentMethod.CASH_ON_DELIVERY.name().equalsIgnoreCase(order.getPaymentMethod())
+                && order.getStatus() != OrderStatus.DELIVERED) {
+            throw new ConflictException(
+                    "Cash on Delivery orders are only eligible for a refund after delivery."
+            );
+        }
         if (refundRequestRepository.existsByOrderIdAndStatusIn(
                 orderId, List.of(RefundStatus.REQUESTED, RefundStatus.APPROVED))) {
             throw new ConflictException("An active refund request already exists for this order.");
@@ -129,7 +136,9 @@ public class RefundServiceImpl implements RefundService {
                 .findFirst()
                 .orElseThrow(() -> new ConflictException("No confirmed paid transaction found for this order."));
 
-        Instant anchor = paidTx.getVerifiedAt() != null ? paidTx.getVerifiedAt() : order.getCreatedAt();
+        Instant anchor = paidTx.getVerifiedAt() != null
+                ? paidTx.getVerifiedAt()
+                : (order.getDeliveredAt() != null ? order.getDeliveredAt() : order.getCreatedAt());
         if (anchor != null && Instant.now().isAfter(anchor.plus(refundProperties.windowDuration()))) {
             throw new BadRequestException("Order is outside the allowed refund window.");
         }
@@ -315,6 +324,12 @@ public class RefundServiceImpl implements RefundService {
     public void completeDirectAdminRefund(Order lockedOrder, User admin, String note) {
         if (lockedOrder == null) {
             throw new BadRequestException("Order is required for refund.");
+        }
+        if (PaymentMethod.CASH_ON_DELIVERY.name().equalsIgnoreCase(lockedOrder.getPaymentMethod())
+                && lockedOrder.getStatus() != OrderStatus.DELIVERED) {
+            throw new ConflictException(
+                    "Cash on Delivery orders cannot be refunded before delivery; cancel the order instead."
+            );
         }
 
         List<PaymentTransaction> lockedPayments = paymentTransactionRepository.findByOrderIdForUpdate(lockedOrder.getId());
