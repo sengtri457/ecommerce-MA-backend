@@ -6,17 +6,19 @@ This guide defines the verified REST API contract, environment setup, DTO mappin
 
 ## 1. Scope & Post-Payment Journey
 
-Customer mobile commerce ends cleanly at:
+Customer mobile commerce supports **Bakong KHQR** (`BAKONG_KHQR`) and **Cash on Delivery** (`CASH_ON_DELIVERY`), toggled live by the backend without app redeployment:
 
 ```text
-Auth -> Browse -> Wishlist -> Shopping Bag -> Promo -> Checkout -> Bakong KHQR Payment Successful (PAID) -> Estimated Ship Date -> Refund Policy / Refund Request
+Auth -> Browse -> Wishlist -> Shopping Bag -> Promo -> Checkout (select Bakong KHQR or Cash on Delivery)
+  -> BAKONG_KHQR: KhqrPaymentScreen -> Payment Successful (PAID) -> Estimated Ship Date -> Refund Policy / Request
+  -> CASH_ON_DELIVERY: Order Confirmed (PROCESSING) -> Estimated Ship Date -> Cancel (while PROCESSING) / Deliver (PAID) -> Review & Refund Request
 ```
 
 - **Shipping Fee Calculation:** Server-side standard fee is `\$2.50` (`USD`), automatically waived (`\$0.00`) when selected item subtotal is `>= \$100.00`.
 - **Ship Date Display (Date Only):** Checkout previews and orders return `estimatedShipDate` (`YYYY-MM-DD`, auto-calculated as `+2` business days Mon–Fri in `Asia/Phnom_Penh`).
 - **Explicit Exclusions (Do NOT implement in mobile):**
   - No live delivery tracking, courier GPS location map, or real-time dispatch tracking (`delivery_tracking_logs` and courier endpoints are excluded from mobile scope).
-  - No saved credit/debit cards (payment is **Bakong KHQR** only).
+  - No saved credit/debit cards (payment is **Bakong KHQR** or **Cash on Delivery** per checkout).
   - No push notifications service or payment webhooks.
 
 ---
@@ -93,6 +95,7 @@ Every endpoint wraps payloads in one of three JSON envelopes (`docs/API_CONTRACT
 | `403` | `FORBIDDEN` | E.g. customer review blocked because order is not `PAID` or `DELIVERED` |
 | `404` | `RESOURCE_NOT_FOUND` | Refresh list / handle deleted or unowned item |
 | `409` | `CONFLICT` | Out of stock, duplicate review, duplicate refund request, or invalid order state |
+| `409` | `PAYMENT_METHOD_UNAVAILABLE` | Selected payment method is temporarily disabled — refresh `availablePaymentMethods` and prompt user to pick an enabled method |
 | `429` | `RATE_LIMIT_EXCEEDED` | Respect Bakong KHQR verify 3-second cooldown (`PAYMENT_VERIFY_COOLDOWN_MS=3000`) |
 
 ---
@@ -116,7 +119,7 @@ Every endpoint wraps payloads in one of three JSON envelopes (`docs/API_CONTRACT
 
 | New Flutter Screen | Backend Endpoint(s) | Key Purpose |
 |---|---|---|
-| `CheckoutScreen` | `GET /api/v1/address`, `POST /api/v1/checkout/preview`, `POST /api/v1/checkout/place-order` (`Idempotency-Key`) | Select address, preview subtotal + shipping fee + discount + `estimatedShipDate` + `refundWindowDays`, place order |
+| `CheckoutScreen` | `GET /api/v1/address`, `POST /api/v1/checkout/preview`, `POST /api/v1/checkout/place-order` (`Idempotency-Key`) | Select address and payment method from `availablePaymentMethods` (show disabled options with `unavailableReason`), preview totals + `estimatedShipDate` + `refundWindowDays`, place order |
 | `KhqrPaymentScreen` | `POST /api/v1/payments/khqr/initiate`, `POST /api/v1/payments/khqr/verify/{orderId}`, `GET /api/v1/payments/khqr/status/{orderId}` | Render `qrPayload` QR, `expiresAt` countdown, optional `deepLink`, poll payment verification until `PAID` |
 | `OrderHistoryScreen` | `GET /api/v1/orders?page=0&size=20` | List customer orders with status badge and `estimatedShipDate` |
 | `OrderDetailScreen` | `GET /api/v1/orders/{orderId}`, `POST /api/v1/orders/{orderId}/cancel` | Show items, totals, **`estimatedShipDate`**, **`refundPolicySummary` / `refundEligibleUntil`**, and Cancel/Refund actions |
@@ -140,21 +143,28 @@ Every endpoint wraps payloads in one of three JSON envelopes (`docs/API_CONTRACT
 
 ---
 
-## 6. Checkout, Bakong KHQR Polling, Ship Date & Refund Flow
+## 6. Checkout, Dual Payment Flow (`BAKONG_KHQR` / `CASH_ON_DELIVERY`), Ship Date & Refund Flow
 
-1. **Checkout (`Idempotency-Key`):**
-   - Generate one UUID v4 `Idempotency-Key` per checkout submission attempt and reuse it across network retries; regenerate only when the cart/address/promo inputs change or a new order starts.
-   - Call `POST /api/v1/checkout/place-order` with header `Idempotency-Key: <uuid>` and `{ "shippingAddressId": "...", "promoCode": "..." }`.
-2. **Bakong KHQR Initiation & Polling State Machine:**
+1. **Payment Method Discovery & Selection:**
+   - Read `defaultPaymentMethod` and `availablePaymentMethods` from `GET /api/v1/storefront/settings` and `POST /api/v1/checkout/preview`.
+   - Always render **both** `BAKONG_KHQR` and `CASH_ON_DELIVERY`. Disable selection for any item with `enabled == false` and display its `unavailableReason` (e.g., *"Bakong KHQR is temporarily unavailable. Please use Cash on Delivery."*).
+   - Pass the selected `paymentMethod` in both `POST /api/v1/checkout/preview` and `POST /api/v1/checkout/place-order`. If omitted, the server picks `defaultPaymentMethod`.
+2. **Checkout (`Idempotency-Key`):**
+   - Generate one UUID v4 `Idempotency-Key` per checkout submission attempt and reuse it across network retries; regenerate only when the cart/address/promo/payment method inputs change or a new order starts.
+   - Call `POST /api/v1/checkout/place-order` with header `Idempotency-Key: <uuid>` and `{ "shippingAddressId": "...", "promoCode": "...", "paymentMethod": "BAKONG_KHQR" | "CASH_ON_DELIVERY" }`.
+   - Branch on the returned `status`:
+     - **`PAYMENT_PENDING` (`BAKONG_KHQR`):** navigate to `KhqrPaymentScreen` (step 3).
+     - **`PROCESSING` (`CASH_ON_DELIVERY`):** skip KHQR entirely (`paymentExpiresAt` is `null`) and navigate to a **COD Order Confirmed** screen showing order number, total due on delivery, `estimatedShipDate`, and cancellation rule (allowed while `PROCESSING`, before `READY_FOR_PICKUP`).
+3. **Bakong KHQR Initiation & Polling State Machine (`BAKONG_KHQR` only):**
    - Immediately call `POST /api/v1/payments/khqr/initiate` with `{ "orderId": "<orderId>" }` (optional `currency`: `"USD"` or `"KHR"`).
    - Render `qrPayload` as a QR code (`qr_flutter`), display `amount` + `currency`, show a live countdown to `expiresAt`, and optionally offer an external button for `deepLink` when non-null.
    - Poll `POST /api/v1/payments/khqr/verify/{orderId}` every **`>= 3` seconds** (matches `PAYMENT_VERIFY_COOLDOWN_MS=3000`; faster calls return `429`). Stop immediately on leaving the screen, timer expiry, or terminal state (`PAID`, `EXPIRED`, `CANCELLED`).
-3. **Payment Successful (`PAID`) -> Estimated Ship Date -> Refund Policy:**
-   - Transition straight to a **Payment Successful** confirmation screen displaying:
-     - Order number & total paid (`USD` / `KHR`)
-     - **`Estimated Ship Date: YYYY-MM-DD`** from `estimatedShipDate` (no live courier map or GPS tracking)
-     - **Refund Policy notice** (`refundPolicySummary` from `/api/v1/storefront/settings`, e.g. *"Orders are eligible for a refund request within 7 days of payment confirmation."*)
-   - On `OrderDetailScreen`, enable **Request Refund** whenever status is refund-eligible (`PAID`, `PROCESSING`, `READY_FOR_PICKUP`, or `DELIVERED`), `refundEligibleUntil` has not passed, and no active refund request exists (`GET /api/v1/orders/{orderId}/refund-request`). Generate a fresh UUID `Idempotency-Key` per refund submission attempt.
+4. **Post-Checkout Confirmation, Cancel, Review & Refund Rules:**
+   - Display **`Estimated Ship Date: YYYY-MM-DD`** from `estimatedShipDate` (no live courier map or GPS tracking) and **`refundPolicySummary`** from `/api/v1/storefront/settings`.
+   - On `OrderDetailScreen`:
+     - **Cancel Order:** enable for `BAKONG_KHQR` when `status == PAYMENT_PENDING`, and for `CASH_ON_DELIVERY` when `status == PROCESSING` (before `READY_FOR_PICKUP`).
+     - **Request Refund:** enable whenever `refundEligibleUntil` is present and not expired and no active refund request exists (`BAKONG_KHQR`: `PAID`/`PROCESSING`/`READY_FOR_PICKUP`/`DELIVERED`; `CASH_ON_DELIVERY`: `DELIVERED` only). Generate a fresh UUID `Idempotency-Key` per refund submission attempt.
+     - **Rate Product:** `BAKONG_KHQR` orders unlock reviews at `PAID` or `DELIVERED`; `CASH_ON_DELIVERY` orders unlock reviews at `DELIVERED`.
 
 ---
 
@@ -166,7 +176,7 @@ Every endpoint wraps payloads in one of three JSON envelopes (`docs/API_CONTRACT
 | **Invoices & Receipts** | Point to paid order summary/detail (`GET /api/v1/orders?status=PAID` -> `GET /api/v1/orders/{orderId}`) |
 | **Personal Information** | Wire to `EditProfileScreen` (`PUT /api/v1/users/me`) |
 | **Saved Addresses** | Wire to `SavedAddressesScreen` (`/api/v1/address/**`, display `addressesCount` from `/api/v1/users/me`) |
-| **Payment Methods** | **Remove / Hide** (Bakong KHQR is scanned/opened per order; no stored card vault) |
+| **Payment Methods** | **Remove / Hide** (Bakong KHQR or Cash on Delivery is selected per checkout; no stored card vault) |
 | **Notifications** | **Defer / Hide** (no backend notification service) |
 | **Customer Concierge** | Wire to bottom sheet/contact card reading `supportEmail` & `supportPhone` from `GET /api/v1/storefront/settings` |
 | **Refund Policy** *(add or show under Services/Order Detail)* | Display `refundPolicySummary` & `refundWindowDays` from `GET /api/v1/storefront/settings` |

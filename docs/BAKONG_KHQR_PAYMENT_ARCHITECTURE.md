@@ -51,3 +51,22 @@ When a payment is confirmed after its order was `CANCELLED`, the payment becomes
 | `BAKONG_ACQUIRING_BANK` | `bakong.khqr.acquiring-bank` | *(empty)* | Acquiring bank for `MERCHANT` accounts |
 | `BAKONG_KHQR_EXPIRY_MINUTES` | `bakong.khqr.expiry-minutes` | `5` | Default QR validity window in minutes |
 | `BAKONG_DEEP_LINK_BASE_URL` | `bakong.khqr.deep-link-base-url` | *(empty)* | Optional base URL for KHQR deep links |
+
+## 5. Dual Payment Methods (`BAKONG_KHQR` + `CASH_ON_DELIVERY`) & Runtime Toggling
+
+- **Database Support (`V1_11__payment_methods_and_cod.sql`):**
+  - `store_settings` stores `bakong_khqr_enabled`, `cash_on_delivery_enabled`, and `default_payment_method` (enforcing at least one enabled method and a valid enabled default).
+  - `payment_transactions` allows nullable KHQR-only columns (`merchant_account_id`, `khqr_payload`, `khqr_md5`, `expires_at`) when `provider = 'CASH_ON_DELIVERY'`, while keeping them mandatory for `provider = 'BAKONG_KHQR'` via `chk_payment_tx_khqr_fields_required`.
+- **COD Payment Ledger Lifecycle:**
+  - Checkout creates a `PENDING` row (`provider = 'CASH_ON_DELIVERY'`, `bill_number = order_number`, KHQR fields `NULL`) and logs `PaymentStatusHistory` with `source = 'COD_ORDER_PLACED'`.
+  - Admin `deliver` settles the row to `PAID` (`provider_transaction_id = 'COD-' + order_number`, `verified_at = now`, `source = 'COD_DELIVERED'`).
+  - Customer cancel (`PROCESSING`) or admin cancel (`PROCESSING` / `READY_FOR_PICKUP`) marks the pending COD payment `FAILED` (`CUSTOMER_CANCEL` / `ADMIN_CANCEL`) and restocks order items.
+  - Refund completion after delivery transitions the `PAID` COD payment to `REFUNDED`.
+- **Runtime Toggle Precedence:**
+  1. **Environment Overrides (`PaymentMethodProperties`):** `APP_PAYMENT_BAKONG_ENABLED`, `APP_PAYMENT_COD_ENABLED`, `APP_PAYMENT_DEFAULT_METHOD` (blank by default so DB is authoritative). When set, env values override DB immediately.
+  2. **Database Runtime Switch (zero restart):** `PATCH /api/v1/admin/settings/payment-methods` or `PUT /api/v1/admin/settings` (`store_settings`).
+  - Both methods always appear in `availablePaymentMethods` with `enabled`, `isDefault`, and `unavailableReason` so clients can surface maintenance messages gracefully.
+- **Operational Failover & Recovery:**
+  - **Failover during Bakong outage:** `PATCH /api/v1/admin/settings/payment-methods` with `{"bakongKhqrEnabled": false, "cashOnDeliveryEnabled": true, "defaultPaymentMethod": "CASH_ON_DELIVERY"}`.
+  - **Restore after Bakong recovers:** `PATCH /api/v1/admin/settings/payment-methods` with `{"bakongKhqrEnabled": true, "cashOnDeliveryEnabled": true, "defaultPaymentMethod": "BAKONG_KHQR"}`.
+- **KHQR Guards:** `initiate`, `status`, `verify`, and admin `reconcile` reject `CASH_ON_DELIVERY` orders with `400 Bad Request`; `confirmPaidBeforeExpiry` safely returns `false`.

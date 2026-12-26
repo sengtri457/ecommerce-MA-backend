@@ -34,10 +34,12 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -752,6 +754,352 @@ class CustomerEcommerceJourneyIntegrationTest {
                         .header("Authorization", "Bearer " + customerToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalElements").value(2));
+    }
+
+    @Test
+    void dualPaymentRuntimeToggleCodCheckoutDeliveryAnalyticsAndBakongReenableJourney() throws Exception {
+        UUID customerId = UUID.randomUUID();
+        String customerToken = "supabase-e2e-cod-customer";
+        stubSupabaseJwt(customerToken, customerId, "cod.buyer@example.com", "Cod Buyer");
+
+        UUID adminId = UUID.randomUUID();
+        String adminToken = "supabase-e2e-cod-admin";
+        stubSupabaseJwt(adminToken, adminId, "admin.cod@example.com", "Admin Cod");
+        jdbcTemplate.update(
+                "INSERT INTO users (id, email, full_name, tier, role, is_active) VALUES (?, 'admin.cod@example.com', 'Admin Cod', 'Member', 'ROLE_ADMIN', TRUE)",
+                adminId
+        );
+
+        // Initially both payment methods are enabled and BAKONG_KHQR is the default
+        mockMvc.perform(get("/api/v1/storefront/settings"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.defaultPaymentMethod").value("BAKONG_KHQR"))
+                .andExpect(jsonPath("$.payload.availablePaymentMethods.length()").value(2))
+                .andExpect(jsonPath("$.payload.availablePaymentMethods[0].code").value("BAKONG_KHQR"))
+                .andExpect(jsonPath("$.payload.availablePaymentMethods[0].enabled").value(true))
+                .andExpect(jsonPath("$.payload.availablePaymentMethods[1].code").value("CASH_ON_DELIVERY"))
+                .andExpect(jsonPath("$.payload.availablePaymentMethods[1].enabled").value(true));
+
+        // Admin disables Bakong KHQR at runtime and sets Cash on Delivery as default
+        mockMvc.perform(patch("/api/v1/admin/settings/payment-methods")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "bakongKhqrEnabled": false,
+                                  "cashOnDeliveryEnabled": true,
+                                  "defaultPaymentMethod": "CASH_ON_DELIVERY"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.bakongKhqrEnabled").value(false))
+                .andExpect(jsonPath("$.payload.cashOnDeliveryEnabled").value(true))
+                .andExpect(jsonPath("$.payload.defaultPaymentMethod").value("CASH_ON_DELIVERY"));
+
+        mockMvc.perform(get("/api/v1/storefront/settings"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.defaultPaymentMethod").value("CASH_ON_DELIVERY"))
+                .andExpect(jsonPath("$.payload.availablePaymentMethods.length()").value(2))
+                .andExpect(jsonPath("$.payload.availablePaymentMethods[0].code").value("BAKONG_KHQR"))
+                .andExpect(jsonPath("$.payload.availablePaymentMethods[0].enabled").value(false))
+                .andExpect(jsonPath("$.payload.availablePaymentMethods[0].unavailableReason").isNotEmpty())
+                .andExpect(jsonPath("$.payload.availablePaymentMethods[1].code").value("CASH_ON_DELIVERY"))
+                .andExpect(jsonPath("$.payload.availablePaymentMethods[1].enabled").value(true))
+                .andExpect(jsonPath("$.payload.availablePaymentMethods[1].isDefault").value(true));
+
+        String shippingAddressId = createDefaultAddress(customerToken);
+        addToCart(customerToken, activeVariantAId, 2);
+
+        // Disabled BAKONG_KHQR is rejected at preview and place-order without consuming stock
+        mockMvc.perform(post("/api/v1/checkout/preview")
+                        .header("Authorization", "Bearer " + customerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "shippingAddressId": "%s",
+                                  "paymentMethod": "BAKONG_KHQR"
+                                }
+                                """.formatted(shippingAddressId)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("PAYMENT_METHOD_UNAVAILABLE"));
+
+        mockMvc.perform(post("/api/v1/checkout/place-order")
+                        .header("Authorization", "Bearer " + customerToken)
+                        .header("Idempotency-Key", "idem-bakong-disabled")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "shippingAddressId": "%s",
+                                  "paymentMethod": "BAKONG_KHQR"
+                                }
+                                """.formatted(shippingAddressId)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("PAYMENT_METHOD_UNAVAILABLE"));
+        assertEquals(5, currentVariantStock(activeVariantAId));
+
+        // Omitting paymentMethod in preview defaults to CASH_ON_DELIVERY
+        mockMvc.perform(post("/api/v1/checkout/preview")
+                        .header("Authorization", "Bearer " + customerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "shippingAddressId": "%s"
+                                }
+                                """.formatted(shippingAddressId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.paymentMethod").value("CASH_ON_DELIVERY"))
+                .andExpect(jsonPath("$.payload.availablePaymentMethods.length()").value(2))
+                .andExpect(jsonPath("$.payload.totalAmount").value(120.00));
+
+        // Place COD order -> enters PROCESSING immediately with consumed stock and PENDING COD payment
+        MvcResult codOrderResult = mockMvc.perform(post("/api/v1/checkout/place-order")
+                        .header("Authorization", "Bearer " + customerToken)
+                        .header("Idempotency-Key", "idem-cod-e2e-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "shippingAddressId": "%s",
+                                  "paymentMethod": "CASH_ON_DELIVERY"
+                                }
+                                """.formatted(shippingAddressId)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.payload.status").value("PROCESSING"))
+                .andExpect(jsonPath("$.payload.paymentMethod").value("CASH_ON_DELIVERY"))
+                .andExpect(jsonPath("$.payload.paymentExpiresAt").doesNotExist())
+                .andReturn();
+        JsonNode codOrderPayload = readPayload(codOrderResult);
+        String orderId = codOrderPayload.path("orderId").asString();
+        String orderNumber = codOrderPayload.path("orderNumber").asString();
+        UUID orderUuid = UUID.fromString(orderId);
+
+        assertEquals(3, currentVariantStock(activeVariantAId));
+        assertEquals("CONSUMED", jdbcTemplate.queryForObject(
+                "SELECT status FROM inventory_reservations WHERE order_id = ?", String.class, orderUuid));
+        Map<String, Object> paymentRow = jdbcTemplate.queryForMap(
+                "SELECT provider, status, khqr_payload, khqr_md5, expires_at FROM payment_transactions WHERE order_id = ?",
+                orderUuid
+        );
+        assertEquals("CASH_ON_DELIVERY", paymentRow.get("provider"));
+        assertEquals("PENDING", paymentRow.get("status"));
+        assertNull(paymentRow.get("khqr_payload"));
+        assertNull(paymentRow.get("khqr_md5"));
+        assertNull(paymentRow.get("expires_at"));
+        assertEquals(1, jdbcTemplate.queryForObject(
+                """
+                SELECT COUNT(*) FROM payment_status_history psh
+                JOIN payment_transactions pt ON pt.id = psh.payment_id
+                WHERE pt.order_id = ? AND psh.to_status = 'PENDING' AND psh.source = 'COD_ORDER_PLACED'
+                """,
+                Integer.class,
+                orderUuid
+        ));
+
+        // KHQR endpoints, refunds, and reviews are guarded while COD order is uncollected
+        mockMvc.perform(post("/api/v1/payments/khqr/initiate")
+                        .header("Authorization", "Bearer " + customerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"orderId\":\"" + orderId + "\"}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/v1/payments/khqr/status/{orderId}", orderId)
+                        .header("Authorization", "Bearer " + customerToken))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/v1/payments/khqr/verify/{orderId}", orderId)
+                        .header("Authorization", "Bearer " + customerToken))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/v1/admin/payments/{orderId}/reconcile", orderId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/v1/orders/{orderId}/refund-request", orderId)
+                        .header("Authorization", "Bearer " + customerToken)
+                        .header("Idempotency-Key", "idem-cod-early-ref")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"Not delivered yet\"}"))
+                .andExpect(status().isConflict());
+        mockMvc.perform(post("/api/v1/admin/orders/{orderId}/refund", orderId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isConflict());
+        mockMvc.perform(post("/api/v1/products/101/reviews")
+                        .header("Authorization", "Bearer " + customerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"rating\":5.0,\"title\":\"Nice\",\"comment\":\"Good\"}"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v1/orders/{orderId}", orderId)
+                        .header("Authorization", "Bearer " + customerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.refundEligibleUntil").doesNotExist());
+
+        // Dashboard excludes uncollected COD from recognized paid revenue/sales/top-products
+        mockMvc.perform(get("/api/v1/admin/dashboard/summary")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.totalOrders").value(1))
+                .andExpect(jsonPath("$.payload.grossPaidRevenue").value(0.00));
+        mockMvc.perform(get("/api/v1/admin/dashboard/analytics")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.totalOrders").value(1))
+                .andExpect(jsonPath("$.payload.paidOrders").value(0))
+                .andExpect(jsonPath("$.payload.grossSales").value(0.00))
+                .andExpect(jsonPath("$.payload.orderStatusCounts.PROCESSING").value(1));
+        mockMvc.perform(get("/api/v1/admin/dashboard/top-products")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.length()").value(0));
+
+        // Transition to READY_FOR_PICKUP -> customer can no longer self-cancel
+        mockMvc.perform(post("/api/v1/admin/orders/{orderId}/ready-for-pickup", orderId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.status").value("READY_FOR_PICKUP"));
+        mockMvc.perform(post("/api/v1/orders/{orderId}/cancel", orderId)
+                        .header("Authorization", "Bearer " + customerToken))
+                .andExpect(status().isConflict());
+
+        // Dispatch -> Out for Delivery -> Deliver (auto-settles COD payment to PAID)
+        mockMvc.perform(post("/api/v1/admin/orders/{orderId}/dispatch", orderId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.status").value("DISPATCHED"));
+        mockMvc.perform(post("/api/v1/admin/orders/{orderId}/out-for-delivery", orderId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.status").value("OUT_FOR_DELIVERY"));
+        mockMvc.perform(post("/api/v1/admin/orders/{orderId}/deliver", orderId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.status").value("DELIVERED"))
+                .andExpect(jsonPath("$.payload.deliveredAt").isNotEmpty())
+                .andExpect(jsonPath("$.payload.paymentTransactionId").value("COD-" + orderNumber))
+                .andExpect(jsonPath("$.payload.refundEligibleUntil").isNotEmpty());
+
+        Map<String, Object> settledPayment = jdbcTemplate.queryForMap(
+                "SELECT status, provider_transaction_id, verified_at FROM payment_transactions WHERE order_id = ?",
+                orderUuid
+        );
+        assertEquals("PAID", settledPayment.get("status"));
+        assertEquals("COD-" + orderNumber, settledPayment.get("provider_transaction_id"));
+        assertNotNull(settledPayment.get("verified_at"));
+        assertEquals(1, jdbcTemplate.queryForObject(
+                """
+                SELECT COUNT(*) FROM payment_status_history psh
+                JOIN payment_transactions pt ON pt.id = psh.payment_id
+                WHERE pt.order_id = ? AND psh.from_status = 'PENDING' AND psh.to_status = 'PAID'
+                  AND psh.source = 'COD_DELIVERED'
+                """,
+                Integer.class,
+                orderUuid
+        ));
+
+        // Dashboard now recognizes the delivered COD order
+        mockMvc.perform(get("/api/v1/admin/dashboard/summary")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.grossPaidRevenue").value(120.00));
+        mockMvc.perform(get("/api/v1/admin/dashboard/analytics")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.paidOrders").value(1))
+                .andExpect(jsonPath("$.payload.grossSales").value(120.00))
+                .andExpect(jsonPath("$.payload.orderStatusCounts.DELIVERED").value(1));
+        mockMvc.perform(get("/api/v1/admin/dashboard/top-products")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.length()").value(1))
+                .andExpect(jsonPath("$.payload[0].productId").value(101))
+                .andExpect(jsonPath("$.payload[0].unitsSold").value(2));
+
+        // Delivered COD order is eligible for verified reviews and customer refund requests
+        mockMvc.perform(post("/api/v1/products/101/reviews")
+                        .header("Authorization", "Bearer " + customerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"rating\":5.0,\"title\":\"Nice\",\"comment\":\"Good\"}"))
+                .andExpect(status().isCreated());
+        mockMvc.perform(post("/api/v1/orders/{orderId}/refund-request", orderId)
+                        .header("Authorization", "Bearer " + customerToken)
+                        .header("Idempotency-Key", "idem-cod-delivered-ref")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"Size issue\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.payload.status").value("REQUESTED"))
+                .andExpect(jsonPath("$.payload.amount").value(120.00));
+
+        // Admin re-enables Bakong KHQR without restart and customer places a KHQR order again
+        mockMvc.perform(patch("/api/v1/admin/settings/payment-methods")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "bakongKhqrEnabled": true,
+                                  "cashOnDeliveryEnabled": true,
+                                  "defaultPaymentMethod": "BAKONG_KHQR"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.defaultPaymentMethod").value("BAKONG_KHQR"));
+
+        addToCart(customerToken, activeVariantAId, 1);
+        mockMvc.perform(post("/api/v1/checkout/place-order")
+                        .header("Authorization", "Bearer " + customerToken)
+                        .header("Idempotency-Key", "idem-bakong-recovered-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "shippingAddressId": "%s",
+                                  "paymentMethod": "BAKONG_KHQR"
+                                }
+                                """.formatted(shippingAddressId)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.payload.status").value("PAYMENT_PENDING"))
+                .andExpect(jsonPath("$.payload.paymentMethod").value("BAKONG_KHQR"))
+                .andExpect(jsonPath("$.payload.paymentExpiresAt").isNotEmpty());
+    }
+
+    @Test
+    void customerSelfCancelsCodOrderInProcessingRestocksVariantsAndFailsCodPayment() throws Exception {
+        UUID customerId = UUID.randomUUID();
+        String customerToken = "supabase-e2e-cod-cancel";
+        stubSupabaseJwt(customerToken, customerId, "cod.cancel@example.com", "Cod Cancel");
+
+        String shippingAddressId = createDefaultAddress(customerToken);
+        addToCart(customerToken, activeVariantAId, 2);
+
+        MvcResult orderResult = mockMvc.perform(post("/api/v1/checkout/place-order")
+                        .header("Authorization", "Bearer " + customerToken)
+                        .header("Idempotency-Key", "idem-cod-cancel-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "shippingAddressId": "%s",
+                                  "paymentMethod": "CASH_ON_DELIVERY"
+                                }
+                                """.formatted(shippingAddressId)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.payload.status").value("PROCESSING"))
+                .andReturn();
+        String orderId = readPayload(orderResult).path("orderId").asString();
+        UUID orderUuid = UUID.fromString(orderId);
+        assertEquals(3, currentVariantStock(activeVariantAId));
+
+        mockMvc.perform(post("/api/v1/orders/{orderId}/cancel", orderId)
+                        .header("Authorization", "Bearer " + customerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"note\":\"Changed my mind\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.status").value("CANCELLED"));
+
+        assertEquals(5, currentVariantStock(activeVariantAId));
+        assertEquals("FAILED", jdbcTemplate.queryForObject(
+                "SELECT status FROM payment_transactions WHERE order_id = ?", String.class, orderUuid));
+        assertEquals(1, jdbcTemplate.queryForObject(
+                """
+                SELECT COUNT(*) FROM payment_status_history psh
+                JOIN payment_transactions pt ON pt.id = psh.payment_id
+                WHERE pt.order_id = ? AND psh.from_status = 'PENDING' AND psh.to_status = 'FAILED'
+                  AND psh.source = 'CUSTOMER_CANCEL'
+                """,
+                Integer.class,
+                orderUuid
+        ));
     }
 
     private void stubSupabaseJwt(String token, UUID customerId, String email, String fullName) {
