@@ -26,7 +26,8 @@ public class CorsConfig {
                         .filter(StringUtils::hasText)
                         .map(String::trim)
                         .toList();
-        configuration.setAllowedOrigins(sanitizedOrigins);
+        // Patterns, so APP_CORS_ALLOWED_ORIGINS can hold http://localhost:* as well as exact origins.
+        configuration.setAllowedOriginPatterns(sanitizedOrigins);
 
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
 

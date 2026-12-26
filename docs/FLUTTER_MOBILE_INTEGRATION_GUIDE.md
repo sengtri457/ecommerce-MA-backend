@@ -31,7 +31,7 @@ Auth -> Browse -> Wishlist -> Shopping Bag -> Promo -> Checkout -> Bakong KHQR P
 | **Physical Device (LAN)** | `http://<HOST_LAN_IP>:8080/api/v1` | Ensure Windows/macOS firewall allows port `8080` |
 | **Flutter Web / `device_preview` Browser** | `http://localhost:8080/api/v1` | Add browser origin to `APP_CORS_ALLOWED_ORIGINS` |
 
-- **CORS (`CorsConfig.java`):** Default allowed origins are `http://localhost:5173,http://localhost:3000,http://localhost:9000`. Override via `APP_CORS_ALLOWED_ORIGINS` if running Flutter Web on another port.
+- **CORS (`CorsConfig.java`):** Default allowed origins are `http://localhost:5173,http://localhost:3000,http://localhost:9000`. Override via `APP_CORS_ALLOWED_ORIGINS` if running Flutter Web on another port; `http://localhost:*` allows any local port (local development only).
 - **Local Docker Database Port Note:** If a native PostgreSQL instance already occupies port `5432` on Windows, run Docker Compose with `DB_PORT=5433`.
 - **Seed Realistic Catalog Data for Dev Testing:**
   Start PostgreSQL (`docker compose up -d`), run the backend once so Flyway applies `V1`–`V1_9`, then run the idempotent seed script from the repository root:
