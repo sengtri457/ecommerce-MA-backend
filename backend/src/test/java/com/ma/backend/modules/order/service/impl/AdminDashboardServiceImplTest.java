@@ -21,6 +21,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.Collections;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -195,7 +196,7 @@ class AdminDashboardServiceImplTest {
         when(orderRepository.findRecognizedPaidOrderTimestampsAndTotalsBetween(
                 anyCollection(), eq(PaymentMethod.CASH_ON_DELIVERY.name()), eq(OrderStatus.DELIVERED),
                 eq(expectedStart), eq(expectedEnd)
-        )).thenReturn(List.of(
+        )).thenReturn(Collections.singletonList(
                 new Object[]{Instant.parse("2026-12-10T03:00:00Z"), new BigDecimal("100.00")}
         ));
 
