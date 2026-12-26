@@ -51,7 +51,8 @@ public interface OrderItemRepository extends JpaRepository<OrderItem, UUID> {
                    SUM(oi.snapshotUnitPrice * oi.quantity),
                    COUNT(DISTINCT oi.order.id)
             FROM OrderItem oi
-            WHERE oi.order.status IN :statuses
+            WHERE ((oi.order.paymentMethod <> :codMethod AND oi.order.status IN :statuses)
+               OR (oi.order.paymentMethod = :codMethod AND oi.order.status = :codPaidStatus))
               AND oi.order.createdAt >= :start
               AND oi.order.createdAt < :end
             GROUP BY oi.product.id
@@ -59,6 +60,8 @@ public interface OrderItemRepository extends JpaRepository<OrderItem, UUID> {
             """)
     List<Object[]> findTopSellingProducts(
             @Param("statuses") Collection<OrderStatus> statuses,
+            @Param("codMethod") String codMethod,
+            @Param("codPaidStatus") OrderStatus codPaidStatus,
             @Param("start") Instant start,
             @Param("end") Instant end,
             Pageable pageable
