@@ -413,7 +413,7 @@ Example `POST /api/v1/address` request (`AddressRequest`):
 | Method | Path | ID Type | Request / Response | Status |
 |---|---|---|---|---|
 | `GET` | `/api/v1/storefront/banners` | — | Active banners in schedule window -> `200 OK` (`SuccessResponse<List<BannerResponse>>`) | Implemented |
-| `GET` | `/api/v1/storefront/settings` | — | Public store metadata, KHR rate, shipping policy (`standardShippingFee`, `freeShippingThreshold`, `estimatedShipBusinessDays`), and refund policy (`refundWindowDays`, `refundPolicySummary`) -> `200 OK` (`SuccessResponse<PublicStoreSettingsResponse>`) | Implemented |
+| `GET` | `/api/v1/storefront/settings` | — | Public store metadata, KHR rate, shipping policy (`standardShippingFee`, `freeShippingThreshold`, `estimatedShipBusinessDays`), refund policy (`refundWindowDays`, `refundPolicySummary`), and payment method availability (`defaultPaymentMethod`, `availablePaymentMethods`) -> `200 OK` (`SuccessResponse<PublicStoreSettingsResponse>`) | Implemented |
 
 ### 2.24 Admin Home Banners (`AdminBannerController`) — `ROLE_ADMIN` Only
 
@@ -433,6 +433,7 @@ Example `POST /api/v1/address` request (`AddressRequest`):
 |---|---|---|---|---|
 | `GET` | `/api/v1/admin/settings` | — | `200 OK` (`SuccessResponse<AdminStoreSettingsResponse>`) | Implemented |
 | `PUT` | `/api/v1/admin/settings` | — | `UpdateStoreSettingsRequest` -> `200 OK` (`SuccessResponse<AdminStoreSettingsResponse>`) | Implemented |
+| `PATCH` | `/api/v1/admin/settings/payment-methods` | — | `UpdatePaymentMethodsRequest` (`bakongKhqrEnabled`, `cashOnDeliveryEnabled`, `defaultPaymentMethod`) -> `200 OK` (`SuccessResponse<AdminStoreSettingsResponse>`) | Implemented |
 
 ### 2.26 Smart Recommendations (`RecommendationController`) — Optional Auth (Except `POST /views`)
 
