@@ -13,7 +13,12 @@ import java.net.http.HttpClient;
 import java.time.Duration;
 
 @Configuration
-@EnableConfigurationProperties({BakongProperties.class, PaymentExpiryProperties.class, RefundProperties.class})
+@EnableConfigurationProperties({
+        BakongProperties.class,
+        PaymentExpiryProperties.class,
+        RefundProperties.class,
+        PaymentMethodProperties.class
+})
 public class PaymentConfig {
 
     private static final String DEFAULT_BAKONG_BASE_URL = "https://api-bakong.nbc.gov.kh";
