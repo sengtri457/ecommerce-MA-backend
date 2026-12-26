@@ -19,6 +19,7 @@ import com.ma.backend.modules.payment.dto.response.AdminPaymentDetailResponse;
 import com.ma.backend.modules.payment.dto.response.KhqrPaymentResponse;
 import com.ma.backend.modules.payment.entity.PaymentStatusHistory;
 import com.ma.backend.modules.payment.entity.PaymentTransaction;
+import com.ma.backend.modules.payment.enums.PaymentMethod;
 import com.ma.backend.modules.payment.enums.PaymentStatus;
 import com.ma.backend.modules.payment.khqr.EmvKhqrPayloadGenerator;
 import com.ma.backend.modules.payment.repository.PaymentStatusHistoryRepository;
@@ -452,6 +453,33 @@ class BakongPaymentServiceImplTest {
         rateLimitedService.verifyCustomerPayment(orderId);
         assertThrows(RateLimitExceededException.class, () -> rateLimitedService.verifyCustomerPayment(orderId));
         verify(bakongApiClient, org.mockito.Mockito.times(1)).checkTransactionByMd5(tx.getKhqrMd5());
+    }
+
+    @Test
+    void khqrEndpointsRejectCodOrdersAndConfirmPaidBeforeExpiryReturnsFalseSafely() {
+        properties.getApi().setToken("test-token");
+        UUID customerId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        User customer = activeUser(customerId);
+        Order codOrder = pendingOrder(orderId, customer, null);
+        codOrder.setStatus(OrderStatus.PROCESSING);
+        codOrder.setPaymentMethod(PaymentMethod.CASH_ON_DELIVERY.name());
+
+        when(currentUserService.getUserId()).thenReturn(customerId);
+        when(userRepository.findById(customerId)).thenReturn(Optional.of(customer));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(codOrder));
+
+        InitiateKhqrPaymentRequest initiateRequest = new InitiateKhqrPaymentRequest();
+        initiateRequest.setOrderId(orderId);
+
+        assertThrows(BadRequestException.class, () -> paymentService.initiateKhqrPayment(initiateRequest));
+        assertThrows(BadRequestException.class, () -> paymentService.getCustomerPaymentStatus(orderId));
+        assertThrows(BadRequestException.class, () -> paymentService.verifyCustomerPayment(orderId));
+        assertThrows(BadRequestException.class, () -> paymentService.reconcileAdminPayment(orderId));
+        assertFalse(paymentService.confirmPaidBeforeExpiry(orderId));
+
+        verify(bakongApiClient, never()).checkTransactionByMd5(any());
+        verify(orderService, never()).markOrderPaid(any(), any(), any());
     }
 
     private User activeUser(UUID id) {

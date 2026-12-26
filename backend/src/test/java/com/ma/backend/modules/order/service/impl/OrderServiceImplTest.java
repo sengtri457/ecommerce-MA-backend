@@ -5,6 +5,7 @@ import com.ma.backend.common.exception.ResourceNotFoundException;
 import com.ma.backend.config.ShippingPolicyProperties;
 import com.ma.backend.modules.catalog.entity.Product;
 import com.ma.backend.modules.catalog.entity.ProductVariant;
+import com.ma.backend.modules.catalog.repository.ProductVariantRepository;
 import com.ma.backend.modules.inventory.dto.InventoryReservationSummary;
 import com.ma.backend.modules.inventory.enums.ReservationStatus;
 import com.ma.backend.modules.inventory.service.InventoryReservationService;
@@ -22,6 +23,7 @@ import com.ma.backend.modules.order.service.OrderStatusTransitionPolicy;
 import com.ma.backend.modules.payment.config.RefundProperties;
 import com.ma.backend.modules.payment.entity.PaymentStatusHistory;
 import com.ma.backend.modules.payment.entity.PaymentTransaction;
+import com.ma.backend.modules.payment.enums.PaymentMethod;
 import com.ma.backend.modules.payment.enums.PaymentStatus;
 import com.ma.backend.modules.payment.repository.PaymentStatusHistoryRepository;
 import com.ma.backend.modules.payment.repository.PaymentTransactionRepository;
@@ -90,6 +92,9 @@ class OrderServiceImplTest {
     @Mock
     private PromotionService promotionService;
 
+    @Mock
+    private ProductVariantRepository productVariantRepository;
+
     private ShippingPolicyProperties shippingPolicyProperties;
     private RefundProperties refundProperties;
     private OrderServiceImpl orderService;
@@ -110,7 +115,8 @@ class OrderServiceImplTest {
                 refundService,
                 promotionService,
                 shippingPolicyProperties,
-                refundProperties
+                refundProperties,
+                productVariantRepository
         );
     }
 
@@ -360,6 +366,169 @@ class OrderServiceImplTest {
         assertEquals(LocalDate.of(2026, 12, 18), pendingDetail.getEstimatedShipDate());
         assertEquals(7, pendingDetail.getRefundWindowDays());
         assertNull(pendingDetail.getRefundEligibleUntil());
+    }
+
+    @Test
+    void markDeliveredSettlesPendingCodPaymentAndSetsOrderPaymentTransactionId() {
+        UUID adminId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        User admin = user(adminId, Role.ROLE_ADMIN);
+        User customer = user(UUID.randomUUID(), Role.ROLE_CUSTOMER);
+        Order codOrder = sampleOrder(orderId, customer, OrderStatus.OUT_FOR_DELIVERY);
+        codOrder.setPaymentMethod(PaymentMethod.CASH_ON_DELIVERY.name());
+
+        PaymentTransaction codTx = new PaymentTransaction();
+        codTx.setId(UUID.randomUUID());
+        codTx.setOrder(codOrder);
+        codTx.setProvider(PaymentMethod.CASH_ON_DELIVERY.name());
+        codTx.setStatus(PaymentStatus.PENDING);
+
+        when(currentUserService.getUserId()).thenReturn(adminId);
+        when(userRepository.findById(adminId)).thenReturn(Optional.of(admin));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(codOrder));
+        when(paymentTransactionRepository.findByOrderIdForUpdate(orderId)).thenReturn(List.of(codTx));
+        when(paymentTransactionRepository.save(any(PaymentTransaction.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(orderRepository.save(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(orderStatusHistoryRepository.findByOrderIdOrderByChangedAtDesc(orderId)).thenReturn(List.of());
+
+        OrderDetailResponse delivered = orderService.markDelivered(orderId, null);
+
+        assertEquals(OrderStatus.DELIVERED, delivered.getStatus());
+        assertNotNull(delivered.getDeliveredAt());
+        assertEquals("COD-" + codOrder.getOrderNumber(), delivered.getPaymentTransactionId());
+        assertEquals(PaymentStatus.PAID, codTx.getStatus());
+        assertEquals("COD-" + codOrder.getOrderNumber(), codTx.getProviderTransactionId());
+        assertNotNull(codTx.getVerifiedAt());
+
+        ArgumentCaptor<PaymentStatusHistory> paymentHistoryCaptor = ArgumentCaptor.forClass(PaymentStatusHistory.class);
+        verify(paymentStatusHistoryRepository).save(paymentHistoryCaptor.capture());
+        assertEquals("PENDING", paymentHistoryCaptor.getValue().getFromStatus());
+        assertEquals("PAID", paymentHistoryCaptor.getValue().getToStatus());
+        assertEquals("COD_DELIVERED", paymentHistoryCaptor.getValue().getSource());
+    }
+
+    @Test
+    void customerCancelAllowsCodInProcessingRestocksVariantsCancelsCodPaymentAndRejectsReadyForPickup() {
+        UUID customerId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        User customer = user(customerId, Role.ROLE_CUSTOMER);
+        Order processingCod = sampleOrder(orderId, customer, OrderStatus.PROCESSING);
+        processingCod.setPaymentMethod(PaymentMethod.CASH_ON_DELIVERY.name());
+        processingCod.setPromotionId(UUID.randomUUID());
+        ProductVariant variant = processingCod.getItems().getFirst().getVariant();
+        variant.setStockQuantity(3);
+
+        PaymentTransaction codTx = new PaymentTransaction();
+        codTx.setId(UUID.randomUUID());
+        codTx.setOrder(processingCod);
+        codTx.setProvider(PaymentMethod.CASH_ON_DELIVERY.name());
+        codTx.setStatus(PaymentStatus.PENDING);
+
+        when(currentUserService.getUserId()).thenReturn(customerId);
+        when(userRepository.findById(customerId)).thenReturn(Optional.of(customer));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(processingCod));
+        when(productVariantRepository.findByIdForUpdate(variant.getId())).thenReturn(Optional.of(variant));
+        when(productVariantRepository.save(any(ProductVariant.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(paymentTransactionRepository.findByOrderIdForUpdate(orderId)).thenReturn(List.of(codTx));
+        when(paymentTransactionRepository.save(any(PaymentTransaction.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(orderRepository.save(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(orderStatusHistoryRepository.findByOrderIdOrderByChangedAtDesc(orderId)).thenReturn(List.of());
+
+        OrderActionNoteRequest note = new OrderActionNoteRequest();
+        note.setNote("Need to change address");
+        OrderDetailResponse cancelled = orderService.cancelCustomerOrder(orderId, note);
+
+        assertEquals(OrderStatus.CANCELLED, cancelled.getStatus());
+        assertEquals(5, variant.getStockQuantity());
+        assertEquals(PaymentStatus.FAILED, codTx.getStatus());
+        verify(promotionService).releaseUsageForOrder(orderId);
+        verify(inventoryReservationService, never()).releaseByOrderId(any(), any());
+
+        Order readyCod = sampleOrder(orderId, customer, OrderStatus.READY_FOR_PICKUP);
+        readyCod.setPaymentMethod(PaymentMethod.CASH_ON_DELIVERY.name());
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(readyCod));
+        assertThrows(ConflictException.class, () -> orderService.cancelCustomerOrder(orderId, note));
+    }
+
+    @Test
+    void adminCancelOnUnshippedCodRestocksVariantsAndFailsPendingCodPayment() {
+        UUID adminId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        User admin = user(adminId, Role.ROLE_ADMIN);
+        User customer = user(UUID.randomUUID(), Role.ROLE_CUSTOMER);
+        Order readyCod = sampleOrder(orderId, customer, OrderStatus.READY_FOR_PICKUP);
+        readyCod.setPaymentMethod(PaymentMethod.CASH_ON_DELIVERY.name());
+        ProductVariant variant = readyCod.getItems().getFirst().getVariant();
+        variant.setStockQuantity(4);
+
+        PaymentTransaction codTx = new PaymentTransaction();
+        codTx.setId(UUID.randomUUID());
+        codTx.setOrder(readyCod);
+        codTx.setProvider(PaymentMethod.CASH_ON_DELIVERY.name());
+        codTx.setStatus(PaymentStatus.PENDING);
+
+        when(currentUserService.getUserId()).thenReturn(adminId);
+        when(userRepository.findById(adminId)).thenReturn(Optional.of(admin));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(readyCod));
+        when(productVariantRepository.findByIdForUpdate(variant.getId())).thenReturn(Optional.of(variant));
+        when(productVariantRepository.save(any(ProductVariant.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(paymentTransactionRepository.findByOrderIdForUpdate(orderId)).thenReturn(List.of(codTx));
+        when(paymentTransactionRepository.save(any(PaymentTransaction.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(orderRepository.save(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(orderStatusHistoryRepository.findByOrderIdOrderByChangedAtDesc(orderId)).thenReturn(List.of());
+
+        OrderDetailResponse cancelled = orderService.cancelAdminOrder(orderId, null);
+
+        assertEquals(OrderStatus.CANCELLED, cancelled.getStatus());
+        assertEquals(6, variant.getStockQuantity());
+        assertEquals(PaymentStatus.FAILED, codTx.getStatus());
+        verify(inventoryReservationService, never()).releaseByOrderId(any(), any());
+    }
+
+    @Test
+    void adminRefundRejectsUnpaidCodOrder() {
+        UUID adminId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        User admin = user(adminId, Role.ROLE_ADMIN);
+        User customer = user(UUID.randomUUID(), Role.ROLE_CUSTOMER);
+        Order processingCod = sampleOrder(orderId, customer, OrderStatus.PROCESSING);
+        processingCod.setPaymentMethod(PaymentMethod.CASH_ON_DELIVERY.name());
+
+        when(currentUserService.getUserId()).thenReturn(adminId);
+        when(userRepository.findById(adminId)).thenReturn(Optional.of(admin));
+        when(orderRepository.findByIdForUpdate(orderId)).thenReturn(Optional.of(processingCod));
+
+        assertThrows(ConflictException.class, () -> orderService.refundOrder(orderId, null));
+        verify(refundService, never()).completeDirectAdminRefund(any(), any(), any());
+    }
+
+    @Test
+    void customerOrderDetailExposesRefundWindowForCodOnlyWhenDelivered() {
+        UUID customerId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        User customer = user(customerId, Role.ROLE_CUSTOMER);
+
+        Order processingCod = sampleOrder(orderId, customer, OrderStatus.PROCESSING);
+        processingCod.setPaymentMethod(PaymentMethod.CASH_ON_DELIVERY.name());
+        processingCod.setCreatedAt(Instant.parse("2026-12-16T03:00:00Z"));
+
+        when(currentUserService.getUserId()).thenReturn(customerId);
+        when(userRepository.findById(customerId)).thenReturn(Optional.of(customer));
+        when(orderRepository.findByIdAndCustomerId(orderId, customerId)).thenReturn(Optional.of(processingCod));
+        when(orderStatusHistoryRepository.findByOrderIdOrderByChangedAtDesc(orderId)).thenReturn(List.of());
+
+        OrderDetailResponse processingDetail = orderService.getCustomerOrderDetail(orderId);
+        assertNull(processingDetail.getRefundEligibleUntil());
+
+        Instant deliveredAt = Instant.parse("2026-12-18T05:00:00Z");
+        Order deliveredCod = sampleOrder(orderId, customer, OrderStatus.DELIVERED);
+        deliveredCod.setPaymentMethod(PaymentMethod.CASH_ON_DELIVERY.name());
+        deliveredCod.setCreatedAt(Instant.parse("2026-12-16T03:00:00Z"));
+        deliveredCod.setDeliveredAt(deliveredAt);
+        when(orderRepository.findByIdAndCustomerId(orderId, customerId)).thenReturn(Optional.of(deliveredCod));
+
+        OrderDetailResponse deliveredDetail = orderService.getCustomerOrderDetail(orderId);
+        assertEquals(deliveredAt.plus(refundProperties.windowDuration()), deliveredDetail.getRefundEligibleUntil());
     }
 
     private User user(UUID id, Role role) {
