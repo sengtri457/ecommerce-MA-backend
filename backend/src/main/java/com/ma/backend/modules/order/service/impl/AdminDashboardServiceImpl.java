@@ -10,6 +10,7 @@ import com.ma.backend.modules.order.enums.OrderStatus;
 import com.ma.backend.modules.order.repository.OrderItemRepository;
 import com.ma.backend.modules.order.repository.OrderRepository;
 import com.ma.backend.modules.order.service.AdminDashboardService;
+import com.ma.backend.modules.payment.enums.PaymentMethod;
 import com.ma.backend.modules.payment.enums.RefundStatus;
 import com.ma.backend.modules.payment.repository.RefundRequestRepository;
 import com.ma.backend.modules.user.repository.UserRepository;
@@ -51,6 +52,8 @@ public class AdminDashboardServiceImpl implements AdminDashboardService {
             OrderStatus.OUT_FOR_DELIVERY,
             OrderStatus.DELIVERED
     );
+    private static final String COD_PAYMENT_METHOD = PaymentMethod.CASH_ON_DELIVERY.name();
+    private static final OrderStatus COD_RECOGNIZED_PAID_STATUS = OrderStatus.DELIVERED;
 
     private final OrderRepository orderRepository;
     private final OrderItemRepository orderItemRepository;
@@ -65,7 +68,11 @@ public class AdminDashboardServiceImpl implements AdminDashboardService {
             throw new BadRequestException("Low stock threshold must be zero or positive.");
         }
 
-        BigDecimal grossPaidRevenue = zeroIfNull(orderRepository.sumTotalAmountByStatusIn(RECOGNIZED_PAID_STATUSES));
+        BigDecimal grossPaidRevenue = zeroIfNull(
+                orderRepository.sumRecognizedPaidRevenue(
+                        RECOGNIZED_PAID_STATUSES, COD_PAYMENT_METHOD, COD_RECOGNIZED_PAID_STATUS
+                )
+        );
         BigDecimal refundedAmount = zeroIfNull(refundRequestRepository.sumCompletedRefundAmount());
 
         return AdminCommerceSummaryResponse.builder()
@@ -105,12 +112,14 @@ public class AdminDashboardServiceImpl implements AdminDashboardService {
             totalOrders += count;
         }
 
-        long paidOrders = orderRepository.countByStatusInAndCreatedAtBetween(
-                RECOGNIZED_PAID_STATUSES, window.start(), window.end()
+        long paidOrders = orderRepository.countRecognizedPaidOrdersBetween(
+                RECOGNIZED_PAID_STATUSES, COD_PAYMENT_METHOD, COD_RECOGNIZED_PAID_STATUS,
+                window.start(), window.end()
         );
         BigDecimal grossSales = zeroIfNull(
-                orderRepository.sumTotalAmountByStatusInAndCreatedAtBetween(
-                        RECOGNIZED_PAID_STATUSES, window.start(), window.end()
+                orderRepository.sumRecognizedPaidRevenueBetween(
+                        RECOGNIZED_PAID_STATUSES, COD_PAYMENT_METHOD, COD_RECOGNIZED_PAID_STATUS,
+                        window.start(), window.end()
                 )
         );
         BigDecimal completedRefundAmount = zeroIfNull(
@@ -122,8 +131,9 @@ public class AdminDashboardServiceImpl implements AdminDashboardService {
                 : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
 
         Map<LocalDate, DailyAccumulator> dailyBuckets = new TreeMap<>();
-        for (Object[] row : orderRepository.findPaidOrderTimestampsAndTotalsBetween(
-                RECOGNIZED_PAID_STATUSES, window.start(), window.end()
+        for (Object[] row : orderRepository.findRecognizedPaidOrderTimestampsAndTotalsBetween(
+                RECOGNIZED_PAID_STATUSES, COD_PAYMENT_METHOD, COD_RECOGNIZED_PAID_STATUS,
+                window.start(), window.end()
         )) {
             if (row == null || row.length < 2 || !(row[0] instanceof Instant createdAt)) {
                 continue;
@@ -170,6 +180,8 @@ public class AdminDashboardServiceImpl implements AdminDashboardService {
 
         List<Object[]> rows = orderItemRepository.findTopSellingProducts(
                 RECOGNIZED_PAID_STATUSES,
+                COD_PAYMENT_METHOD,
+                COD_RECOGNIZED_PAID_STATUS,
                 window.start(),
                 window.end(),
                 PageRequest.of(0, limit)

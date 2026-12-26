@@ -46,8 +46,17 @@ public interface OrderRepository extends JpaRepository<Order, UUID>, JpaSpecific
 
     long countByCustomerId(UUID customerId);
 
-    @Query("SELECT COALESCE(SUM(o.totalAmount), 0) FROM Order o WHERE o.status IN :statuses")
-    BigDecimal sumTotalAmountByStatusIn(@Param("statuses") Collection<OrderStatus> statuses);
+    @Query("""
+            SELECT COALESCE(SUM(o.totalAmount), 0)
+            FROM Order o
+            WHERE (o.paymentMethod <> :codMethod AND o.status IN :statuses)
+               OR (o.paymentMethod = :codMethod AND o.status = :codPaidStatus)
+            """)
+    BigDecimal sumRecognizedPaidRevenue(
+            @Param("statuses") Collection<OrderStatus> statuses,
+            @Param("codMethod") String codMethod,
+            @Param("codPaidStatus") OrderStatus codPaidStatus
+    );
 
     @Query("""
             SELECT o.status, COUNT(o)
@@ -64,12 +73,15 @@ public interface OrderRepository extends JpaRepository<Order, UUID>, JpaSpecific
     @Query("""
             SELECT COALESCE(SUM(o.totalAmount), 0)
             FROM Order o
-            WHERE o.status IN :statuses
+            WHERE ((o.paymentMethod <> :codMethod AND o.status IN :statuses)
+               OR (o.paymentMethod = :codMethod AND o.status = :codPaidStatus))
               AND o.createdAt >= :start
               AND o.createdAt < :end
             """)
-    BigDecimal sumTotalAmountByStatusInAndCreatedAtBetween(
+    BigDecimal sumRecognizedPaidRevenueBetween(
             @Param("statuses") Collection<OrderStatus> statuses,
+            @Param("codMethod") String codMethod,
+            @Param("codPaidStatus") OrderStatus codPaidStatus,
             @Param("start") Instant start,
             @Param("end") Instant end
     );
@@ -77,12 +89,15 @@ public interface OrderRepository extends JpaRepository<Order, UUID>, JpaSpecific
     @Query("""
             SELECT COUNT(o)
             FROM Order o
-            WHERE o.status IN :statuses
+            WHERE ((o.paymentMethod <> :codMethod AND o.status IN :statuses)
+               OR (o.paymentMethod = :codMethod AND o.status = :codPaidStatus))
               AND o.createdAt >= :start
               AND o.createdAt < :end
             """)
-    long countByStatusInAndCreatedAtBetween(
+    long countRecognizedPaidOrdersBetween(
             @Param("statuses") Collection<OrderStatus> statuses,
+            @Param("codMethod") String codMethod,
+            @Param("codPaidStatus") OrderStatus codPaidStatus,
             @Param("start") Instant start,
             @Param("end") Instant end
     );
@@ -90,13 +105,16 @@ public interface OrderRepository extends JpaRepository<Order, UUID>, JpaSpecific
     @Query("""
             SELECT o.createdAt, o.totalAmount
             FROM Order o
-            WHERE o.status IN :statuses
+            WHERE ((o.paymentMethod <> :codMethod AND o.status IN :statuses)
+               OR (o.paymentMethod = :codMethod AND o.status = :codPaidStatus))
               AND o.createdAt >= :start
               AND o.createdAt < :end
             ORDER BY o.createdAt ASC
             """)
-    List<Object[]> findPaidOrderTimestampsAndTotalsBetween(
+    List<Object[]> findRecognizedPaidOrderTimestampsAndTotalsBetween(
             @Param("statuses") Collection<OrderStatus> statuses,
+            @Param("codMethod") String codMethod,
+            @Param("codPaidStatus") OrderStatus codPaidStatus,
             @Param("start") Instant start,
             @Param("end") Instant end
     );

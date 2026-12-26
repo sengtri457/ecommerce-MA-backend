@@ -8,6 +8,7 @@ import com.ma.backend.modules.order.dto.response.TopProductSalesResponse;
 import com.ma.backend.modules.order.enums.OrderStatus;
 import com.ma.backend.modules.order.repository.OrderItemRepository;
 import com.ma.backend.modules.order.repository.OrderRepository;
+import com.ma.backend.modules.payment.enums.PaymentMethod;
 import com.ma.backend.modules.payment.enums.RefundStatus;
 import com.ma.backend.modules.payment.repository.RefundRequestRepository;
 import com.ma.backend.modules.user.repository.UserRepository;
@@ -65,7 +66,9 @@ class AdminDashboardServiceImplTest {
         when(orderRepository.countByStatus(OrderStatus.PAID)).thenReturn(5L);
         when(orderRepository.countByStatus(OrderStatus.CANCELLED)).thenReturn(1L);
         when(orderRepository.countByStatus(OrderStatus.REFUNDED)).thenReturn(2L);
-        when(orderRepository.sumTotalAmountByStatusIn(anyCollection())).thenReturn(new BigDecimal("540.00"));
+        when(orderRepository.sumRecognizedPaidRevenue(
+                anyCollection(), eq(PaymentMethod.CASH_ON_DELIVERY.name()), eq(OrderStatus.DELIVERED)
+        )).thenReturn(new BigDecimal("540.00"));
         when(refundRequestRepository.sumCompletedRefundAmount()).thenReturn(new BigDecimal("120.00"));
         when(refundRequestRepository.countByStatus(RefundStatus.REQUESTED)).thenReturn(1L);
         when(refundRequestRepository.countByStatus(RefundStatus.APPROVED)).thenReturn(0L);
@@ -100,14 +103,20 @@ class AdminDashboardServiceImplTest {
                 new Object[]{OrderStatus.CANCELLED, 1L},
                 new Object[]{OrderStatus.REFUNDED, 1L}
         ));
-        when(orderRepository.countByStatusInAndCreatedAtBetween(anyCollection(), eq(expectedStart), eq(expectedEnd)))
-                .thenReturn(2L);
-        when(orderRepository.sumTotalAmountByStatusInAndCreatedAtBetween(anyCollection(), eq(expectedStart), eq(expectedEnd)))
-                .thenReturn(new BigDecimal("250.00"));
+        when(orderRepository.countRecognizedPaidOrdersBetween(
+                anyCollection(), eq(PaymentMethod.CASH_ON_DELIVERY.name()), eq(OrderStatus.DELIVERED),
+                eq(expectedStart), eq(expectedEnd)
+        )).thenReturn(2L);
+        when(orderRepository.sumRecognizedPaidRevenueBetween(
+                anyCollection(), eq(PaymentMethod.CASH_ON_DELIVERY.name()), eq(OrderStatus.DELIVERED),
+                eq(expectedStart), eq(expectedEnd)
+        )).thenReturn(new BigDecimal("250.00"));
         when(refundRequestRepository.sumCompletedRefundAmountBetween(expectedStart, expectedEnd))
                 .thenReturn(new BigDecimal("50.00"));
-        when(orderRepository.findPaidOrderTimestampsAndTotalsBetween(anyCollection(), eq(expectedStart), eq(expectedEnd)))
-                .thenReturn(List.of(
+        when(orderRepository.findRecognizedPaidOrderTimestampsAndTotalsBetween(
+                anyCollection(), eq(PaymentMethod.CASH_ON_DELIVERY.name()), eq(OrderStatus.DELIVERED),
+                eq(expectedStart), eq(expectedEnd)
+        )).thenReturn(List.of(
                         new Object[]{Instant.parse("2026-12-09T17:30:00Z"), new BigDecimal("100.00")}, // Dec 10 00:30 UTC+7
                         new Object[]{Instant.parse("2026-12-11T16:59:59Z"), new BigDecimal("150.00")}  // Dec 11 23:59 UTC+7
                 ));
@@ -131,10 +140,16 @@ class AdminDashboardServiceImplTest {
         LocalDate to = LocalDate.of(2026, 12, 2);
 
         when(orderRepository.countOrdersGroupedByStatusBetween(any(), any())).thenReturn(List.of());
-        when(orderRepository.countByStatusInAndCreatedAtBetween(anyCollection(), any(), any())).thenReturn(0L);
-        when(orderRepository.sumTotalAmountByStatusInAndCreatedAtBetween(anyCollection(), any(), any())).thenReturn(BigDecimal.ZERO);
+        when(orderRepository.countRecognizedPaidOrdersBetween(
+                anyCollection(), eq(PaymentMethod.CASH_ON_DELIVERY.name()), eq(OrderStatus.DELIVERED), any(), any()
+        )).thenReturn(0L);
+        when(orderRepository.sumRecognizedPaidRevenueBetween(
+                anyCollection(), eq(PaymentMethod.CASH_ON_DELIVERY.name()), eq(OrderStatus.DELIVERED), any(), any()
+        )).thenReturn(BigDecimal.ZERO);
         when(refundRequestRepository.sumCompletedRefundAmountBetween(any(), any())).thenReturn(BigDecimal.ZERO);
-        when(orderRepository.findPaidOrderTimestampsAndTotalsBetween(anyCollection(), any(), any())).thenReturn(List.of());
+        when(orderRepository.findRecognizedPaidOrderTimestampsAndTotalsBetween(
+                anyCollection(), eq(PaymentMethod.CASH_ON_DELIVERY.name()), eq(OrderStatus.DELIVERED), any(), any()
+        )).thenReturn(List.of());
 
         AdminSalesAnalyticsResponse empty = service.getSalesAnalytics(from, to, "UTC");
         assertEquals(new BigDecimal("0.00"), empty.getGrossSales());
@@ -142,13 +157,68 @@ class AdminDashboardServiceImplTest {
         assertEquals(new BigDecimal("0.00"), empty.getAverageOrderValue());
         assertTrue(empty.getDailySales().isEmpty());
 
-        when(orderItemRepository.findTopSellingProducts(anyCollection(), any(), any(), any())).thenReturn(List.of());
+        when(orderItemRepository.findTopSellingProducts(
+                anyCollection(), eq(PaymentMethod.CASH_ON_DELIVERY.name()), eq(OrderStatus.DELIVERED), any(), any(), any()
+        )).thenReturn(List.of());
         List<TopProductSalesResponse> topEmpty = service.getTopProducts(from, to, "UTC", 5);
         assertTrue(topEmpty.isEmpty());
-        verify(orderItemRepository).findTopSellingProducts(anyCollection(), any(), any(), any());
+        verify(orderItemRepository).findTopSellingProducts(
+                anyCollection(), eq(PaymentMethod.CASH_ON_DELIVERY.name()), eq(OrderStatus.DELIVERED), any(), any(), any()
+        );
 
         assertThrows(BadRequestException.class, () -> service.getSalesAnalytics(to, from, "UTC"));
         assertThrows(BadRequestException.class, () -> service.getSalesAnalytics(from, to, "Mars/Olympus"));
         assertThrows(BadRequestException.class, () -> service.getTopProducts(from, to, "UTC", 0));
+    }
+
+    @Test
+    void getSalesAnalyticsCountsUncollectedCodOrdersInStatusCountsWithoutCountingAsPaidRevenue() {
+        LocalDate from = LocalDate.of(2026, 12, 10);
+        LocalDate to = LocalDate.of(2026, 12, 10);
+        Instant expectedStart = Instant.parse("2026-12-09T17:00:00Z");
+        Instant expectedEnd = Instant.parse("2026-12-10T17:00:00Z");
+
+        when(orderRepository.countOrdersGroupedByStatusBetween(expectedStart, expectedEnd)).thenReturn(List.of(
+                new Object[]{OrderStatus.PROCESSING, 2L},
+                new Object[]{OrderStatus.DELIVERED, 1L}
+        ));
+        when(orderRepository.countRecognizedPaidOrdersBetween(
+                anyCollection(), eq(PaymentMethod.CASH_ON_DELIVERY.name()), eq(OrderStatus.DELIVERED),
+                eq(expectedStart), eq(expectedEnd)
+        )).thenReturn(1L);
+        when(orderRepository.sumRecognizedPaidRevenueBetween(
+                anyCollection(), eq(PaymentMethod.CASH_ON_DELIVERY.name()), eq(OrderStatus.DELIVERED),
+                eq(expectedStart), eq(expectedEnd)
+        )).thenReturn(new BigDecimal("100.00"));
+        when(refundRequestRepository.sumCompletedRefundAmountBetween(expectedStart, expectedEnd))
+                .thenReturn(BigDecimal.ZERO);
+        when(orderRepository.findRecognizedPaidOrderTimestampsAndTotalsBetween(
+                anyCollection(), eq(PaymentMethod.CASH_ON_DELIVERY.name()), eq(OrderStatus.DELIVERED),
+                eq(expectedStart), eq(expectedEnd)
+        )).thenReturn(List.of(
+                new Object[]{Instant.parse("2026-12-10T03:00:00Z"), new BigDecimal("100.00")}
+        ));
+
+        AdminSalesAnalyticsResponse analytics = service.getSalesAnalytics(from, to, "Asia/Phnom_Penh");
+
+        assertEquals(3L, analytics.getTotalOrders());
+        assertEquals(2L, analytics.getOrderStatusCounts().get(OrderStatus.PROCESSING.name()));
+        assertEquals(1L, analytics.getOrderStatusCounts().get(OrderStatus.DELIVERED.name()));
+        assertEquals(1L, analytics.getPaidOrders());
+        assertEquals(new BigDecimal("100.00"), analytics.getGrossSales());
+        assertEquals(new BigDecimal("100.00"), analytics.getAverageOrderValue());
+
+        verify(orderRepository).countRecognizedPaidOrdersBetween(
+                anyCollection(), eq(PaymentMethod.CASH_ON_DELIVERY.name()), eq(OrderStatus.DELIVERED),
+                eq(expectedStart), eq(expectedEnd)
+        );
+        verify(orderRepository).sumRecognizedPaidRevenueBetween(
+                anyCollection(), eq(PaymentMethod.CASH_ON_DELIVERY.name()), eq(OrderStatus.DELIVERED),
+                eq(expectedStart), eq(expectedEnd)
+        );
+        verify(orderRepository).findRecognizedPaidOrderTimestampsAndTotalsBetween(
+                anyCollection(), eq(PaymentMethod.CASH_ON_DELIVERY.name()), eq(OrderStatus.DELIVERED),
+                eq(expectedStart), eq(expectedEnd)
+        );
     }
 }
