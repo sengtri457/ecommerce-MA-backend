@@ -320,7 +320,7 @@ CREATE TABLE home_banners (
 
 CREATE TABLE store_settings (
     id UUID PRIMARY KEY,
-    store_name VARCHAR(100) NOT NULL DEFAULT 'MA Atelier',
+    store_name VARCHAR(100) NOT NULL DEFAULT 'ClothesDev',
     support_email VARCHAR(150) NOT NULL DEFAULT 'contact@ma-atelier.com',
     support_phone VARCHAR(30) NOT NULL DEFAULT '+855 23 999 888',
     currency VARCHAR(3) NOT NULL DEFAULT 'USD',
@@ -334,7 +334,7 @@ CREATE TABLE store_settings (
 );
 
 INSERT INTO store_settings (id, store_name, support_email, support_phone, currency, exchange_rate_khr, auto_assign_couriers)
-VALUES ('00000000-0000-0000-0000-000000000001', 'MA Atelier', 'contact@ma-atelier.com', '+855 23 999 888', 'USD', 4100.00, TRUE);
+VALUES ('00000000-0000-0000-0000-000000000001', 'ClothesDev', 'contact@ma-atelier.com', '+855 23 999 888', 'USD', 4100.00, TRUE);
 
 CREATE TABLE user_product_views (
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,

@@ -45,7 +45,7 @@ When a payment is confirmed after its order was `CANCELLED`, the payment becomes
 | `BAKONG_API_RETRY_BACKOFF_MS` | `bakong.api.retry-backoff-ms` | `500` | Base retry backoff in milliseconds (capped at 2000 ms per sleep) |
 | `BAKONG_MERCHANT_ACCOUNT_ID` | `bakong.khqr.merchant-account-id` | `ma_atelier@bkrt` | Merchant Bakong account ID |
 | `BAKONG_ACCOUNT_TYPE` | `bakong.khqr.account-type` | `INDIVIDUAL` | `INDIVIDUAL` (Tag 29) or `MERCHANT` (Tag 30) |
-| `BAKONG_MERCHANT_NAME` | `bakong.khqr.merchant-name` | `MA Atelier` | Merchant display name (Tag 59) |
+| `BAKONG_MERCHANT_NAME` | `bakong.khqr.merchant-name` | `ClothesDev` | Merchant display name (Tag 59) |
 | `BAKONG_MERCHANT_CITY` | `bakong.khqr.merchant-city` | `Phnom Penh` | Merchant city (Tag 60) |
 | `BAKONG_MERCHANT_ID` | `bakong.khqr.merchant-id` | *(empty)* | Merchant ID for `MERCHANT` accounts |
 | `BAKONG_ACQUIRING_BANK` | `bakong.khqr.acquiring-bank` | *(empty)* | Acquiring bank for `MERCHANT` accounts |
