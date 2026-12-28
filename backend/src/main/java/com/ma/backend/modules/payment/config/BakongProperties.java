@@ -31,7 +31,7 @@ public class BakongProperties {
     public static class Khqr {
         private String merchantAccountId = "ma_atelier@bkrt";
         private String accountType = "INDIVIDUAL";
-        private String merchantName = "MA Atelier";
+        private String merchantName = "ClothesDev";
         private String merchantCity = "Phnom Penh";
         private String merchantId = "";
         private String acquiringBank = "";

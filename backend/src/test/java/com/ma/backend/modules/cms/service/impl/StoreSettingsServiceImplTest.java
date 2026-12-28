@@ -57,7 +57,7 @@ class StoreSettingsServiceImplTest {
         when(storeSettingsRepository.findFirstByOrderByUpdatedAtAsc()).thenReturn(Optional.empty());
 
         PublicStoreSettingsResponse publicSettings = service.getPublicSettings();
-        assertEquals("MA Atelier", publicSettings.getStoreName());
+        assertEquals("ClothesDev", publicSettings.getStoreName());
         assertEquals(new BigDecimal("4100.00"), service.getActiveExchangeRateKhr());
         assertEquals(new BigDecimal("2.50"), publicSettings.getStandardShippingFee());
         assertEquals(new BigDecimal("100.00"), publicSettings.getFreeShippingThreshold());

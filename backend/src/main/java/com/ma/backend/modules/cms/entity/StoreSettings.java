@@ -28,7 +28,7 @@ public class StoreSettings {
     private UUID id;
 
     @Column(name = "store_name", nullable = false, length = 100)
-    private String storeName = "MA Atelier";
+    private String storeName = "ClothesDev";
 
     @Column(name = "support_email", nullable = false, length = 150)
     private String supportEmail = "contact@ma-atelier.com";

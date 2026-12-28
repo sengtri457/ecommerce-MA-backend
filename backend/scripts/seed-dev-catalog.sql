@@ -271,7 +271,7 @@ ON CONFLICT (code) DO NOTHING;
 
 -- 9. Store Settings & Warehouse default guards
 INSERT INTO store_settings (store_name, support_email, support_phone, currency, exchange_rate_khr)
-SELECT 'MA Atelier', 'contact@ma-atelier.com', '+855 23 999 888', 'USD', 4100.00
+SELECT 'ClothesDev', 'contact@ma-atelier.com', '+855 23 999 888', 'USD', 4100.00
 WHERE NOT EXISTS (SELECT 1 FROM store_settings);
 
 INSERT INTO warehouses (name, address, city, country, location)
