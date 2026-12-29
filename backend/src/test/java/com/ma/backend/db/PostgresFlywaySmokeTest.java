@@ -56,7 +56,7 @@ class PostgresFlywaySmokeTest {
         );
 
         assertNotNull(successCount);
-        assertTrue(successCount >= 13, "Expected V1..V1_12 migrations applied, found " + successCount);
+        assertTrue(successCount >= 14, "Expected V1..V1_13 migrations applied, found " + successCount);
         assertEquals(0, failedCount);
 
         mockMvc.perform(get("/actuator/health"))

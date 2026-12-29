@@ -1,5 +1,6 @@
 package com.ma.backend.modules.user.entity;
 
+import com.ma.backend.modules.user.enums.AuthProvider;
 import com.ma.backend.modules.user.enums.Role;
 import jakarta.persistence.*;
 import lombok.Getter;
@@ -37,6 +38,13 @@ public class User {
     @Enumerated(EnumType.STRING)
     @Column(length = 30, nullable = false)
     private Role role = Role.ROLE_CUSTOMER;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "auth_provider", length = 30, nullable = false)
+    private AuthProvider authProvider = AuthProvider.EMAIL;
+
+    @Column(name = "linked_providers", length = 255, nullable = false)
+    private String linkedProviders = AuthProvider.EMAIL.name();
 
     @Column(name = "is_active", nullable = false)
     private boolean isActive = true;
