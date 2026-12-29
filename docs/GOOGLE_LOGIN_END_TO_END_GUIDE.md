@@ -345,7 +345,8 @@ export async function handleAuthCallback(apiBaseUrl: string) {
   const user = body.payload;
 
   // Google logins always provision ROLE_CUSTOMER until promoted in PostgreSQL.
-  if (user.role !== 'ROLE_ADMIN' && user.role !== 'ROLE_STAFF') {
+  // Note: ROLE_STAFF does not currently have /api/v1/admin/** access.
+  if (user.role !== 'ROLE_ADMIN') {
     await supabase.auth.signOut();
     throw new Error('Admin access required. Contact an administrator to promote your account.');
   }
@@ -360,7 +361,7 @@ export async function handleAuthCallback(apiBaseUrl: string) {
 
 ### Verification Checklist
 
-- [ ] First-time Google login provisions `public.users` with `auth_provider = 'GOOGLE'`, `linked_providers = 'GOOGLE'`, `role = 'ROLE_CUSTOMER'`, `active = true`, `full_name`, and HTTPS `avatar_url`.
+- [ ] First-time Google login provisions `public.users` with `auth_provider = 'GOOGLE'`, `linked_providers = 'GOOGLE'`, `role = 'ROLE_CUSTOMER'`, `is_active = true`, `full_name`, and HTTPS `avatar_url`.
 - [ ] `user_metadata.role = "ROLE_ADMIN"` (if injected by a client) is ignored; calling `GET /api/v1/admin/users` returns `403 Forbidden`.
 - [ ] Customer profile edits (`PUT /api/v1/users/me`) survive subsequent Google logins (non-destructive backfill).
 - [ ] Linking Google to an existing `EMAIL` account preserves `auth_provider = 'EMAIL'` and updates `linked_providers = 'EMAIL,GOOGLE'`.
