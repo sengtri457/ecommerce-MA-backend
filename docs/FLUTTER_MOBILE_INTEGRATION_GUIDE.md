@@ -80,7 +80,7 @@ Mobile clients connect using `app.security.mode=supabase-jwt` (`--spring.profile
 
 ### 3.1 Google Sign-In (Android & iOS)
 
-Native mobile Google Sign-In uses `google_sign_in` + `crypto` (cryptographic `rawNonce` / SHA-256 `hashedNonce`) exchanged via `supabase.auth.signInWithIdToken(provider: OAuthProvider.google, idToken: ..., nonce: rawNonce)`. Immediately call `GET /api/v1/users/me` after sign-in to hydrate the customer profile, `authProvider`, and `linkedProviders`.
+Native mobile Google Sign-In (`google_sign_in` v6) obtains Google's `idToken` / `accessToken` and exchanges them via `supabase.auth.signInWithIdToken(provider: OAuthProvider.google, idToken: idToken, accessToken: accessToken)` (with **Skip nonce checks ON** in Supabase Dashboard; see the guide below for nonce-capable `google_sign_in` v7+ migrations). Immediately call `GET /api/v1/users/me` after sign-in to hydrate the customer profile, `authProvider`, and `linkedProviders`.
 
 - **UI rule:** Hide **"Change Password"** in account/profile settings when `!user.linkedProviders.contains('EMAIL')` (Google-only accounts have no Supabase password).
 - **Dual sign-out:** Call both `googleSignIn.signOut()` and `supabase.auth.signOut()`.

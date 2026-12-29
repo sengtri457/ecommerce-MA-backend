@@ -18,11 +18,11 @@ sequenceDiagram
     participant API as Spring Boot Resource Server
     participant DB as PostgreSQL (public.users)
 
-    alt Flutter Mobile (Android / iOS)
+    alt Flutter Mobile (Android / iOS — google_sign_in v6)
         User->>Client: Tap "Continue with Google"
-        Client->>Google: Native GoogleSignIn (rawNonce hashed with SHA-256)
+        Client->>Google: Native GoogleSignIn (idToken + accessToken)
         Google-->>Client: Google ID Token (email, name, picture)
-        Client->>Supa: supabase.auth.signInWithIdToken(google, idToken, rawNonce)
+        Client->>Supa: supabase.auth.signInWithIdToken(google, idToken, accessToken)
     else Web Admin Portal (PKCE)
         User->>Client: Click "Continue with Google"
         Client->>Supa: supabase.auth.signInWithOAuth(google, redirectTo=/auth/callback)
@@ -107,7 +107,9 @@ sequenceDiagram
      <GOOGLE_WEB_CLIENT_ID>,<GOOGLE_IOS_CLIENT_ID>
      ```
    - **Client Secret (for OAuth):** paste the **Web Client Secret**.
-   - **Skip nonce checks:** leave **OFF** for production security (our Flutter snippet sends matching raw + SHA-256 hashed nonces).
+   - **Skip nonce checks:**
+     - **With Flutter `google_sign_in` v6 (used in Section 4.5):** turn **Skip nonce checks ON** in Supabase Dashboard. The native iOS Google Sign-In SDK generates an internal nonce without exposing it back to Dart, so `google_sign_in` v6 cannot pass a matching `rawNonce` to Supabase.
+     - **With nonce-capable flows (`google_sign_in` v7+, custom native wrappers, or browser PKCE `signInWithOAuth`):** leave **Skip nonce checks OFF** and send your own SHA-256 `hashedNonce` to Google along with the matching `rawNonce` to `signInWithIdToken`.
    - **Authoritative email verification:** enforce Google verified-email policy in Supabase Auth provider settings. Do **not** rely solely on `user_metadata.email_verified` because `user_metadata` is editable by the signed-in client in Supabase.
    - Click **Save**.
 2. **URL Configuration** (*Authentication -> URL Configuration*):
@@ -145,7 +147,8 @@ sequenceDiagram
 dependencies:
   supabase_flutter: ^2.8.0
   google_sign_in: ^6.2.2
-  crypto: ^3.0.5
+  # Optional: only needed if migrating to a nonce-capable flow (e.g., google_sign_in v7+)
+  # crypto: ^3.0.5
 ```
 
 ### 4.2 Build-Time Client IDs (`--dart-define`)
@@ -192,10 +195,6 @@ Add `GIDClientID`, `GIDServerClientID`, and the reversed iOS Client ID URL schem
 ### 4.5 Complete `GoogleAuthService` Snippet
 
 ```dart
-import 'dart:convert';
-import 'dart:math';
-
-import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -212,27 +211,20 @@ class GoogleAuthService {
   static const _webClientId = String.fromEnvironment('GOOGLE_WEB_CLIENT_ID');
   static const _iosClientId = String.fromEnvironment('GOOGLE_IOS_CLIENT_ID');
 
-  GoogleSignIn _createGoogleSignIn({String? nonce}) => GoogleSignIn(
+  GoogleSignIn _createGoogleSignIn() => GoogleSignIn(
         clientId: _iosClientId.isEmpty ? null : _iosClientId,
         serverClientId: _webClientId,
         scopes: const ['email', 'profile', 'openid'],
-        // On platforms/plugins where nonce is supported, pass hashedNonce to Google.
       );
 
-  /// Generates a cryptographic raw nonce and its SHA-256 hex digest.
-  ({String rawNonce, String hashedNonce}) _generateNonce() {
-    final random = Random.secure();
-    final bytes = List<int>.generate(32, (_) => random.nextInt(256));
-    final rawNonce = base64UrlEncode(bytes);
-    final hashedNonce = sha256.convert(utf8.encode(rawNonce)).toString();
-    return (rawNonce: rawNonce, hashedNonce: hashedNonce);
-  }
-
-  /// Signs in natively with Google, exchanges the ID token with Supabase Auth,
-  /// and immediately hydrates the canonical backend profile from GET /api/v1/users/me.
+  /// Signs in natively with Google (google_sign_in v6), exchanges the ID token
+  /// with Supabase Auth, and immediately hydrates the canonical backend profile
+  /// from GET /api/v1/users/me.
+  ///
+  /// Requires "Skip nonce checks" ON in Supabase Dashboard -> Google Provider
+  /// because google_sign_in v6 does not expose a Dart nonce parameter on iOS/Android.
   Future<Map<String, dynamic>?> signInWithGoogle() async {
-    final (:rawNonce, :hashedNonce) = _generateNonce();
-    final googleSignIn = _createGoogleSignIn(nonce: hashedNonce);
+    final googleSignIn = _createGoogleSignIn();
 
     final googleUser = await googleSignIn.signIn();
     if (googleUser == null) {
@@ -246,12 +238,10 @@ class GoogleAuthService {
       throw const AuthException('Google Sign-In did not return an ID token.');
     }
 
-    // Supabase hashes rawNonce with SHA-256 and compares it against the ID token's nonce claim.
     await supabase.auth.signInWithIdToken(
       provider: OAuthProvider.google,
       idToken: idToken,
       accessToken: accessToken,
-      nonce: rawNonce,
     );
 
     // Immediately hydrate public.users (provisions first-time Google customers & returns role/linkedProviders).
@@ -269,6 +259,9 @@ class GoogleAuthService {
   }
 }
 ```
+
+> [!TIP]
+> **Migrating to a nonce-capable SDK (`google_sign_in` v7+ / custom native wrapper):** Generate a random `rawNonce` (`Random.secure()`), compute `hashedNonce = sha256.convert(utf8.encode(rawNonce)).toString()` using `crypto`, pass `hashedNonce` to Google, pass `nonce: rawNonce` to `supabase.auth.signInWithIdToken(...)`, and turn **Skip nonce checks OFF** in Supabase Dashboard.
 
 ### 4.6 UI Rule for Password Settings
 
@@ -382,7 +375,7 @@ export async function handleAuthCallback(apiBaseUrl: string) {
 | Symptom / Error | Root Cause | Resolution |
 |---|---|---|
 | Android `ApiException: 10` (`DEVELOPER_ERROR`) | Package name or SHA-1 fingerprint mismatch in Google Cloud Console, or wrong `serverClientId`. | Add an Android OAuth Client ID with the exact `applicationId` and SHA-1 (debug **and** Play App Signing release keys). Confirm `serverClientId` is the **Web** Client ID, not Android Client ID. |
-| Supabase `nonce` mismatch error (`Passed nonce and nonce in id_token should either both exist or not`) | Flutter passed a `rawNonce` to `signInWithIdToken` that doesn't match the SHA-256 `nonce` embedded in Google's ID token. | Ensure the `rawNonce` passed to Supabase hashes (SHA-256 hex) to the exact `nonce` supplied to the Google sign-in request; keep **Skip nonce checks** OFF in production. |
+| Supabase `nonce` mismatch error (`Passed nonce and nonce in id_token should either both exist or not`) | With `google_sign_in` v6, the native iOS SDK embeds an internal nonce not exposed to Dart, or `signInWithIdToken` received a `rawNonce` that does not match the SHA-256 `nonce` in the Google ID token. | For `google_sign_in` v6, omit `nonce` in `signInWithIdToken` and turn **Skip nonce checks ON** in Supabase Dashboard -> Google Provider. For nonce-capable flows (`google_sign_in` v7+ / custom wrappers), pass matching `hashedNonce` to Google and `rawNonce` to Supabase and leave **Skip nonce checks OFF**. |
 | `401 Unauthorized` / invalid JWT audience or signature | `SUPABASE_JWT_AUDIENCES` is wrong/blank or `SUPABASE_JWS_ALGORITHMS` is blank (defaults to `RS256` while Supabase signs `ES256`). | Set `SUPABASE_JWS_ALGORITHMS=ES256` and `SUPABASE_JWT_AUDIENCES=authenticated` (never blank) and verify `SUPABASE_PROJECT_REF` matches your project. |
 | `401 Account identity conflict` | **Automatic Identity Linking** is OFF in Supabase, or a stale active `public.users` row already owns the same normalized `email` under a different `id`. | Enable Automatic Identity Linking in Supabase Auth settings, or reconcile the conflicting `public.users` row with its canonical `auth.users.id`. |
 | `403 Forbidden` on Web Admin Portal after Google sign-in | Newly provisioned Google accounts always receive `ROLE_CUSTOMER`. | Promote the user explicitly via SQL (`UPDATE public.users SET role = 'ROLE_ADMIN' WHERE email = '...';`). |
