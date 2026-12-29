@@ -1,6 +1,7 @@
 package com.ma.backend.security.jwt;
 
 import com.ma.backend.modules.user.entity.User;
+import com.ma.backend.modules.user.enums.AuthProvider;
 import com.ma.backend.modules.user.enums.Role;
 import com.ma.backend.modules.user.repository.UserRepository;
 import com.ma.backend.modules.user.service.impl.UserProvisioningServiceImpl;
@@ -8,6 +9,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -28,9 +30,11 @@ import java.util.stream.Collectors;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -227,6 +231,170 @@ class SupabaseJwtAuthenticationConverterTest {
         AbstractAuthenticationToken auth = converter.convert(jwt);
         assertEquals(userId.toString(), auth.getName());
         assertEquals(Set.of("ROLE_CUSTOMER"), authoritiesOf(auth));
+    }
+
+    @Test
+    @DisplayName("Should provision Google OAuth user with picture, given/family name fallback, and provider metadata")
+    void shouldProvisionGoogleUserWithPictureAndGivenFamilyNameFallback() {
+        UUID userId = UUID.fromString("88888888-8888-8888-8888-888888888888");
+        Jwt jwt = createJwt(Map.of(
+                "sub", userId.toString(),
+                "email", "Dara.Google@Gmail.com",
+                "app_metadata", Map.of(
+                        "provider", "google",
+                        "providers", List.of("google")
+                ),
+                "user_metadata", Map.of(
+                        "given_name", "Sok",
+                        "family_name", "Dara",
+                        "picture", "https://lh3.googleusercontent.com/a/profile-pic",
+                        "email_verified", true
+                )
+        ));
+
+        when(userRepository.findById(userId)).thenReturn(Optional.empty());
+        when(userRepository.saveAndFlush(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AbstractAuthenticationToken auth = converter.convert(jwt);
+        assertEquals(userId.toString(), auth.getName());
+        assertEquals(Set.of("ROLE_CUSTOMER"), authoritiesOf(auth));
+
+        ArgumentCaptor<User> captor = ArgumentCaptor.forClass(User.class);
+        verify(userRepository).saveAndFlush(captor.capture());
+        User saved = captor.getValue();
+        assertEquals("dara.google@gmail.com", saved.getEmail());
+        assertEquals("Sok Dara", saved.getFullName());
+        assertEquals("https://lh3.googleusercontent.com/a/profile-pic", saved.getAvatarUrl());
+        assertEquals(AuthProvider.GOOGLE, saved.getAuthProvider());
+        assertEquals("GOOGLE", saved.getLinkedProviders());
+        assertEquals(Role.ROLE_CUSTOMER, saved.getRole());
+        assertTrue(saved.isActive());
+    }
+
+    @Test
+    @DisplayName("Should reject Google OAuth token when email_verified is explicitly false")
+    void shouldRejectGoogleUserWithExplicitlyUnverifiedEmail() {
+        UUID userId = UUID.fromString("88888888-8888-8888-8888-888888888889");
+        Jwt jwt = createJwt(Map.of(
+                "sub", userId.toString(),
+                "email", "unverified@gmail.com",
+                "app_metadata", Map.of("provider", "google", "providers", List.of("google")),
+                "user_metadata", Map.of("email_verified", false, "full_name", "Unverified User")
+        ));
+
+        assertThrows(BadCredentialsException.class, () -> converter.convert(jwt));
+    }
+
+    @Test
+    @DisplayName("Should drop non-HTTPS avatar URLs from OAuth metadata")
+    void shouldDropUnsafeAvatarUrlSchemesDuringProvisioning() {
+        UUID userId = UUID.fromString("88888888-8888-8888-8888-88888888888a");
+        Jwt jwt = createJwt(Map.of(
+                "sub", userId.toString(),
+                "email", "xss@gmail.com",
+                "app_metadata", Map.of("provider", "google", "providers", List.of("google")),
+                "user_metadata", Map.of(
+                        "full_name", "Safe Name",
+                        "avatar_url", "javascript:alert(1)",
+                        "picture", "http://insecure.example.com/pic.png"
+                )
+        ));
+
+        when(userRepository.findById(userId)).thenReturn(Optional.empty());
+        when(userRepository.saveAndFlush(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        converter.convert(jwt);
+
+        ArgumentCaptor<User> captor = ArgumentCaptor.forClass(User.class);
+        verify(userRepository).saveAndFlush(captor.capture());
+        assertNull(captor.getValue().getAvatarUrl());
+    }
+
+    @Test
+    @DisplayName("Should sync linked Google provider and backfill blank fields without overwriting user edits")
+    void shouldSyncLinkedGoogleProviderAndBackfillMissingFieldsWithoutOverwritingUserEdits() {
+        UUID userId = UUID.fromString("99999999-9999-9999-9999-999999999999");
+        User existing = new User();
+        existing.setId(userId);
+        existing.setEmail("linked@gmail.com");
+        existing.setFullName("Customer Custom Name");
+        existing.setAvatarUrl(null);
+        existing.setAuthProvider(AuthProvider.EMAIL);
+        existing.setLinkedProviders("EMAIL");
+        existing.setRole(Role.ROLE_CUSTOMER);
+        existing.setActive(true);
+
+        Jwt jwt = createJwt(Map.of(
+                "sub", userId.toString(),
+                "email", "linked@gmail.com",
+                "app_metadata", Map.of("provider", "email", "providers", List.of("email", "google")),
+                "user_metadata", Map.of(
+                        "full_name", "Google Profile Name",
+                        "picture", "https://lh3.googleusercontent.com/a/linked-avatar",
+                        "email_verified", true
+                )
+        ));
+
+        when(userRepository.findById(userId)).thenReturn(Optional.of(existing));
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AbstractAuthenticationToken auth = converter.convert(jwt);
+        assertEquals(userId.toString(), auth.getName());
+        assertEquals("Customer Custom Name", existing.getFullName());
+        assertEquals("https://lh3.googleusercontent.com/a/linked-avatar", existing.getAvatarUrl());
+        assertEquals(AuthProvider.EMAIL, existing.getAuthProvider());
+        assertEquals("EMAIL,GOOGLE", existing.getLinkedProviders());
+        verify(userRepository, times(1)).save(existing);
+    }
+
+    @Test
+    @DisplayName("Should perform zero DB writes on steady-state returning Google user requests")
+    void shouldNotWriteToDatabaseOnSteadyStateReturningGoogleUser() {
+        UUID userId = UUID.fromString("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        User existing = new User();
+        existing.setId(userId);
+        existing.setEmail("steady@gmail.com");
+        existing.setFullName("Steady Shopper");
+        existing.setAvatarUrl("https://lh3.googleusercontent.com/a/steady");
+        existing.setAuthProvider(AuthProvider.GOOGLE);
+        existing.setLinkedProviders("GOOGLE");
+        existing.setRole(Role.ROLE_CUSTOMER);
+        existing.setActive(true);
+
+        Jwt jwt = createJwt(Map.of(
+                "sub", userId.toString(),
+                "email", "steady@gmail.com",
+                "app_metadata", Map.of("provider", "google", "providers", List.of("google")),
+                "user_metadata", Map.of(
+                        "full_name", "Steady Shopper",
+                        "picture", "https://lh3.googleusercontent.com/a/steady",
+                        "email_verified", true
+                )
+        ));
+
+        when(userRepository.findById(userId)).thenReturn(Optional.of(existing));
+
+        AbstractAuthenticationToken auth = converter.convert(jwt);
+        assertEquals(userId.toString(), auth.getName());
+        verify(userRepository, never()).save(any(User.class));
+        verify(userRepository, never()).saveAndFlush(any(User.class));
+    }
+
+    @Test
+    @DisplayName("Should reject email collision when another user UUID already owns the email")
+    void shouldRejectEmailCollisionAcrossDifferentSubjectUuids() {
+        UUID newGoogleUserId = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+        Jwt jwt = createJwt(Map.of(
+                "sub", newGoogleUserId.toString(),
+                "email", "taken@gmail.com",
+                "app_metadata", Map.of("provider", "google", "providers", List.of("google"))
+        ));
+
+        when(userRepository.findById(newGoogleUserId)).thenReturn(Optional.empty(), Optional.empty());
+        when(userRepository.saveAndFlush(any(User.class)))
+                .thenThrow(new DataIntegrityViolationException("duplicate key value violates unique constraint users_email_key"));
+
+        assertThrows(BadCredentialsException.class, () -> converter.convert(jwt));
     }
 
     private Set<String> authoritiesOf(AbstractAuthenticationToken auth) {
