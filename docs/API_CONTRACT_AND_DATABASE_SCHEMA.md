@@ -302,7 +302,7 @@ Example `POST /api/v1/address` request (`AddressRequest`):
 | `POST` | `/api/v1/orders/{orderId}/cancel` | `UUID` | Optional `OrderActionNoteRequest` (`PAYMENT_PENDING` only) -> `200 OK` | Implemented |
 | `POST` | `/api/v1/orders/{orderId}/pay-on-delivery` | `UUID` | No body -> `200 OK` (`SuccessResponse<CheckoutOrderResponse>`) | Implemented |
 
-`pay-on-delivery` changes an unpaid KHQR order to `CASH_ON_DELIVERY` (`PROCESSING`). It asks Bakong first: if the QR was already paid, the response is the `PAID` KHQR order, and if Bakong cannot answer it returns `503` and changes nothing. A QR saved before the switch can still be paid until it expires; refund such a payment by hand.
+`pay-on-delivery` changes an unpaid KHQR order to `CASH_ON_DELIVERY` (`PROCESSING`). It asks Bakong first: if the QR was already paid, the response is the `PAID` KHQR order, and if Bakong cannot answer the order changes to cash anyway. A QR saved before the switch can still be paid until it expires, so the expiry worker asks Bakong about it once more after that. If it was paid, the order becomes a `BAKONG_KHQR` order again (same status) and the cash payment is closed. If the order was already delivered or cancelled, a line in `statusHistory` says that the customer needs a refund.
 
 ### 2.11 Admin Orders (`AdminOrderController`) — `ROLE_ADMIN` Only
 

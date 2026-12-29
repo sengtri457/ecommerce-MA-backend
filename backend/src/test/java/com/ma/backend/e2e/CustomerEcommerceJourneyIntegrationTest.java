@@ -2,8 +2,10 @@ package com.ma.backend.e2e;
 
 import com.ma.backend.common.exception.ApiException;
 import com.ma.backend.config.RequestIdFilter;
+import com.ma.backend.common.exception.PaymentProviderException;
 import com.ma.backend.modules.payment.client.BakongApiClient;
 import com.ma.backend.modules.payment.client.BakongTransactionCheckResult;
+import com.ma.backend.modules.payment.service.PaymentExpiryService;
 import com.ma.backend.modules.user.client.SupabaseAuthAdminClient;
 import jakarta.servlet.Filter;
 import org.junit.jupiter.api.AfterEach;
@@ -31,6 +33,7 @@ import tools.jackson.databind.ObjectMapper;
 import javax.sql.DataSource;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -40,8 +43,12 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -74,6 +81,9 @@ class CustomerEcommerceJourneyIntegrationTest {
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @Autowired
+    private PaymentExpiryService paymentExpiryService;
 
     @MockitoBean
     private JwtDecoder jwtDecoder;
@@ -1223,6 +1233,99 @@ class CustomerEcommerceJourneyIntegrationTest {
 
         mockMvc.perform(get("/api/v1/users/me").header("Authorization", "Bearer " + token))
                 .andExpect(status().is4xxClientError());
+    }
+
+    @Test
+    void oldQrIsCheckedAgainAfterASwitchToCashWhileBakongWasDown() throws Exception {
+        String token = "supabase-e2e-late-qr";
+        stubSupabaseJwt(token, UUID.randomUUID(), "late.qr@example.com", "Late Qr");
+        String addressId = createDefaultAddress(token);
+        UUID paidLate = switchToCashWhileBakongIsDown(token, addressId, "late-paid");
+        UUID neverPaid = switchToCashWhileBakongIsDown(token, addressId, "late-unpaid");
+        UUID paidTwice = switchToCashWhileBakongIsDown(token, addressId, "late-twice");
+        UUID cancelled = switchToCashWhileBakongIsDown(token, addressId, "late-cancelled");
+        jdbcTemplate.update("UPDATE orders SET status = 'DELIVERED' WHERE id = ?", paidTwice);
+        jdbcTemplate.update("UPDATE payment_transactions SET status = 'PAID' WHERE order_id = ? AND provider = 'CASH_ON_DELIVERY'",
+                paidTwice);
+        mockMvc.perform(post("/api/v1/orders/{orderId}/cancel", cancelled).header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk());
+
+        // Bakong is still down, and the QRs can still be paid until they expire.
+        clearInvocations(bakongApiClient);
+        paymentExpiryService.processExpiredOrders(Instant.now());
+        verify(bakongApiClient, never()).checkTransactionByMd5(anyString());
+        Instant afterExpiry = Instant.now().plusSeconds(3600);
+        paymentExpiryService.processExpiredOrders(afterExpiry);
+        assertEquals("FAILED", paymentStatus(paidLate, "BAKONG_KHQR"));
+        assertEquals("CASH_ON_DELIVERY", paymentMethod(paidLate));
+
+        doReturn(new BakongTransactionCheckResult(BakongTransactionCheckResult.Outcome.NOT_FOUND, 1, "Not found",
+                null, null, null, null, null, null, null, null
+        )).when(bakongApiClient).checkTransactionByMd5(anyString());
+        for (UUID orderId : List.of(paidLate, paidTwice, cancelled)) {
+            Map<String, Object> qr = jdbcTemplate.queryForMap(
+                    "SELECT khqr_md5, amount FROM payment_transactions WHERE order_id = ? AND provider = 'BAKONG_KHQR'", orderId);
+            doReturn(new BakongTransactionCheckResult(BakongTransactionCheckResult.Outcome.PAID, 0, "Success",
+                    "tx-" + orderId, "dara@aclb", "ma_atelier@bkrt", "USD", (BigDecimal) qr.get("amount"), null, null, null
+            )).when(bakongApiClient).checkTransactionByMd5((String) qr.get("khqr_md5"));
+        }
+        paymentExpiryService.processExpiredOrders(afterExpiry);
+
+        assertEquals("PAID", paymentStatus(paidLate, "BAKONG_KHQR"));
+        assertEquals("FAILED", paymentStatus(paidLate, "CASH_ON_DELIVERY"));
+        mockMvc.perform(get("/api/v1/orders/{orderId}", paidLate).header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.status").value("PROCESSING"))
+                .andExpect(jsonPath("$.payload.paymentMethod").value("BAKONG_KHQR"))
+                .andExpect(jsonPath("$.payload.paymentTransactionId").value("tx-" + paidLate))
+                .andExpect(jsonPath("$.payload.statusHistory[?(@.toStatus == 'PAID')]").isNotEmpty());
+
+        assertEquals("EXPIRED", paymentStatus(neverPaid, "BAKONG_KHQR"));
+        assertEquals("PENDING", paymentStatus(neverPaid, "CASH_ON_DELIVERY"));
+        assertEquals("CASH_ON_DELIVERY", paymentMethod(neverPaid));
+
+        assertEquals("PAID", paymentStatus(paidTwice, "CASH_ON_DELIVERY"));
+        assertEquals("FAILED", paymentStatus(paidTwice, "BAKONG_KHQR"));
+        assertEquals(1, refundNotes(paidTwice));
+        assertEquals("PAID", paymentStatus(cancelled, "BAKONG_KHQR"));
+        assertEquals(1, refundNotes(cancelled));
+
+        // Every QR has its answer now.
+        clearInvocations(bakongApiClient);
+        paymentExpiryService.processExpiredOrders(afterExpiry);
+        verify(bakongApiClient, never()).checkTransactionByMd5(anyString());
+    }
+
+    private UUID switchToCashWhileBakongIsDown(String token, String addressId, String key) throws Exception {
+        addToCart(token, activeVariantAId, 1);
+        String orderId = placeOrder(token, addressId, key).path("orderId").asString();
+        mockMvc.perform(post("/api/v1/payments/khqr/initiate")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"orderId\": \"" + orderId + "\"}"))
+                .andExpect(status().is2xxSuccessful());
+        doThrow(new PaymentProviderException("Bakong down")).when(bakongApiClient).checkTransactionByMd5(anyString());
+        mockMvc.perform(post("/api/v1/orders/{orderId}/pay-on-delivery", orderId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.paymentMethod").value("CASH_ON_DELIVERY"));
+        return UUID.fromString(orderId);
+    }
+
+    private String paymentStatus(UUID orderId, String provider) {
+        return jdbcTemplate.queryForObject(
+                "SELECT status FROM payment_transactions WHERE order_id = ? AND provider = ?", String.class, orderId, provider);
+    }
+
+    private String paymentMethod(UUID orderId) {
+        return jdbcTemplate.queryForObject("SELECT payment_method FROM orders WHERE id = ?", String.class, orderId);
+    }
+
+    private int refundNotes(UUID orderId) {
+        Integer count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM order_status_history WHERE order_id = ? AND note LIKE '%must be refunded%'",
+                Integer.class, orderId);
+        return count != null ? count : 0;
     }
 
     private int rowsOf(String table, UUID userId) {

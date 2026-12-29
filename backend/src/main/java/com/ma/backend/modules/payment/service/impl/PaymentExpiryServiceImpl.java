@@ -80,6 +80,8 @@ public class PaymentExpiryServiceImpl implements PaymentExpiryService {
             }
         }
 
+        settleQrsOfCashOrders(cutoff, batchSize, waiting);
+
         int orphanExpired = sweepOrphanReservationsSafely(cutoff);
 
         if (!candidateIds.isEmpty() || orphanExpired > 0 || failed > 0) {
@@ -90,6 +92,27 @@ public class PaymentExpiryServiceImpl implements PaymentExpiryService {
         }
 
         return new PaymentExpiryRunSummary(candidateIds.size(), expired, skipped + waiting, failed, orphanExpired);
+    }
+
+    /** A QR saved before the switch to cash can be paid until it expires, so ask about it once more after that. */
+    private void settleQrsOfCashOrders(Instant cutoff, int batchSize, int providerFailures) {
+        List<UUID> orderIds = new ArrayList<>(paymentTransactionRepository.findOrderIdsWithExpiredQr(
+                PaymentTransaction.SWITCHED_TO_CASH, cutoff, PageRequest.of(0, batchSize)));
+        Collections.shuffle(orderIds);
+        for (UUID orderId : orderIds) {
+            if (providerFailures >= MAX_PROVIDER_FAILURES_PER_SWEEP) {
+                return;
+            }
+            // Whatever fails here is asked again in the next sweep.
+            try {
+                bakongPaymentService.settleQrAfterSwitchToCash(orderId);
+            } catch (PaymentProviderException ex) {
+                providerFailures++;
+                log.warn("Bakong could not answer about the old QR of cash orderId={}: {}", orderId, ex.getMessage());
+            } catch (RuntimeException ex) {
+                log.warn("Failed to settle the old QR of cash orderId={}: {}", orderId, ex.getMessage());
+            }
+        }
     }
 
     private OrderOutcome expireSingleOrderWithRetry(UUID orderId, Instant now, Instant cutoff, boolean askBakong) {

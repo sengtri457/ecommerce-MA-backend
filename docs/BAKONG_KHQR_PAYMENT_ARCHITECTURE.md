@@ -9,7 +9,7 @@
 | `FAILED` | Provider returned `FAILED` (`responseCode = 3`), order cancelled, or verification mismatch occurred | *(admin reconcile may ask Bakong again, also after the order is `CANCELLED`)* |
 | `EXPIRED` | Payment window elapsed and Bakong reported no payment | *(admin reconcile may ask Bakong again, also after the order is `CANCELLED`)* |
 
-Every state transition writes an immutable audit entry in `payment_status_history` recording `from_status`, `to_status`, `source` (`INITIATE`, `CUSTOMER_VERIFY`, `ADMIN_RECONCILE`, `EXPIRY_WORKER`), `note`, and `changed_at`.
+Every state transition writes an immutable audit entry in `payment_status_history` recording `from_status`, `to_status`, `source` (`INITIATE`, `CUSTOMER_VERIFY`, `ADMIN_RECONCILE`, `EXPIRY_WORKER`, `SWITCHED_TO_COD`, `SWITCHED_TO_COD_CHECK`), `note`, and `changed_at`.
 
 When a payment is confirmed after its order was `CANCELLED`, the payment becomes `PAID` but the order stays `CANCELLED`, because its stock is already back on sale. The history note says to refund the customer manually.
 
@@ -61,6 +61,7 @@ When a payment is confirmed after its order was `CANCELLED`, the payment becomes
   - Checkout creates a `PENDING` row (`provider = 'CASH_ON_DELIVERY'`, `bill_number = order_number`, KHQR fields `NULL`) and logs `PaymentStatusHistory` with `source = 'COD_ORDER_PLACED'`.
   - Admin `deliver` settles the row to `PAID` (`provider_transaction_id = 'COD-' + order_number`, `verified_at = now`, `source = 'COD_DELIVERED'`).
   - Customer cancel (`PROCESSING`) or admin cancel (`PROCESSING` / `READY_FOR_PICKUP`) marks the pending COD payment `FAILED` (`CUSTOMER_CANCEL` / `ADMIN_CANCEL`) and restocks order items.
+  - A customer who switches from KHQR to cash leaves a `FAILED` KHQR row. After that QR expires, `PaymentExpiryWorker` asks Bakong about it: unpaid becomes `EXPIRED`; paid becomes `PAID`, closes the cash row and changes the order back to `BAKONG_KHQR`. When Bakong cannot answer, the worker asks again on its next run. This needs `PAYMENT_EXPIRY_WORKER_ENABLED=true` (the default).
   - Refund completion after delivery transitions the `PAID` COD payment to `REFUNDED`.
 - **Runtime Toggle Precedence:**
   1. **Environment Overrides (`PaymentMethodProperties`):** `APP_PAYMENT_BAKONG_ENABLED`, `APP_PAYMENT_COD_ENABLED`, `APP_PAYMENT_DEFAULT_METHOD` (blank by default so DB is authoritative). When set, env values override DB immediately.

@@ -2,6 +2,7 @@ package com.ma.backend.modules.order.service.impl;
 
 import com.ma.backend.common.exception.BadRequestException;
 import com.ma.backend.common.exception.ConflictException;
+import com.ma.backend.common.exception.PaymentProviderException;
 import com.ma.backend.common.exception.PaymentVerificationMismatchException;
 import com.ma.backend.common.exception.ResourceNotFoundException;
 import com.ma.backend.common.exception.UnauthorizedException;
@@ -288,7 +289,7 @@ public class CheckoutServiceImpl implements CheckoutService {
 
         List<PaymentTransaction> payments = paymentTransactionRepository.findByOrderIdForUpdate(orderId);
         // Without this check a customer who has just paid the QR would be charged again at the door.
-        if (!payments.isEmpty() && bakongPaymentService.confirmPaidBeforeExpiry(orderId)) {
+        if (!payments.isEmpty() && isQrAlreadyPaid(orderId)) {
             return toOrderResponse(order, resolvePromoCode(order));
         }
         payments.stream()
@@ -315,8 +316,17 @@ public class CheckoutServiceImpl implements CheckoutService {
         return toOrderResponse(saved, resolvePromoCode(saved));
     }
 
+    private boolean isQrAlreadyPaid(UUID orderId) {
+        try {
+            return bakongPaymentService.confirmPaidBeforeExpiry(orderId);
+        } catch (PaymentProviderException ex) {
+            // The expiry worker asks again once the QR can no longer be paid.
+            return false;
+        }
+    }
+
     private void closeKhqrPayment(PaymentTransaction payment) {
-        String reason = "Customer switched to Cash on Delivery";
+        String reason = PaymentTransaction.SWITCHED_TO_CASH;
         payment.setStatus(PaymentStatus.FAILED);
         payment.setFailedAt(Instant.now());
         payment.setFailureReason(reason);
