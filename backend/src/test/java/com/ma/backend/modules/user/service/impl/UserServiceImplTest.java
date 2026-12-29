@@ -16,6 +16,7 @@ import com.ma.backend.modules.user.dto.request.AdminUserStatusUpdateRequest;
 import com.ma.backend.modules.user.dto.request.UserProfileUpdateRequest;
 import com.ma.backend.modules.user.dto.response.UserResponse;
 import com.ma.backend.modules.user.entity.User;
+import com.ma.backend.modules.user.enums.AuthProvider;
 import com.ma.backend.modules.user.enums.Role;
 import com.ma.backend.modules.user.mapper.UserMapper;
 import com.ma.backend.modules.user.repository.UserRepository;
@@ -237,6 +238,24 @@ class UserServiceImplTest {
 
         assertEquals(1, result.getTotalElements());
         assertEquals(userId, result.getContent().getFirst().getId());
+    }
+
+    @Test
+    void getCurrentUserProfileExposesAuthProviderAndParsedLinkedProviders() {
+        UUID userId = UUID.randomUUID();
+        User user = createUser(userId, Role.ROLE_CUSTOMER, true);
+        user.setAuthProvider(AuthProvider.GOOGLE);
+        user.setLinkedProviders("EMAIL,GOOGLE");
+
+        when(currentUserService.getUserId()).thenReturn(userId);
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(orderRepository.countByCustomerId(userId)).thenReturn(0L);
+        when(wishlistRepository.countActiveByUserId(userId)).thenReturn(0L);
+        when(userAddressRepository.countByUserId(userId)).thenReturn(0);
+
+        UserResponse response = userService.getCurrentUserProfile();
+        assertEquals(AuthProvider.GOOGLE, response.getAuthProvider());
+        assertEquals(List.of("EMAIL", "GOOGLE"), response.getLinkedProviders());
     }
 
     private User createUser(UUID id, Role role, boolean active) {

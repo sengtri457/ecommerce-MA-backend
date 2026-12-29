@@ -148,6 +148,13 @@ public class UserServiceImpl implements UserService {
                 if (filter.getActive() != null) {
                     predicates.add(cb.equal(root.get("isActive"), filter.getActive()));
                 }
+                if (filter.getAuthProvider() != null) {
+                    String tokenPattern = "%," + filter.getAuthProvider().name() + ",%";
+                    predicates.add(cb.or(
+                            cb.equal(root.get("authProvider"), filter.getAuthProvider()),
+                            cb.like(cb.concat(cb.concat(",", root.<String>get("linkedProviders")), ","), tokenPattern)
+                    ));
+                }
             }
             return cb.and(predicates.toArray(new Predicate[0]));
         };

@@ -54,6 +54,9 @@ public class SupabaseProfileConfigValidator {
         if (!StringUtils.hasText(environment.getProperty("bakong.api.token"))) {
             log.warn("BAKONG_API_TOKEN is blank; live Bakong KHQR payment verification will return 503 until configured.");
         }
+        if (!StringUtils.hasText(environment.getProperty("spring.security.oauth2.resourceserver.jwt.audiences"))) {
+            log.warn("spring.security.oauth2.resourceserver.jwt.audiences is blank; configure SUPABASE_JWT_AUDIENCES=authenticated to reject non-authenticated tokens.");
+        }
     }
 
     private void checkProperty(List<String> missing, String propertyKey, String envVarName) {

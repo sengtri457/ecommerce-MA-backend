@@ -108,6 +108,7 @@ class FlywayMigrationVerificationTest {
         assertTrue(migrations.containsKey("V1_10__recommendations_and_events.sql"));
         assertTrue(migrations.containsKey("V1_11__payment_methods_and_cod.sql"));
         assertTrue(migrations.containsKey("V1_12__rename_shop_to_clothesdev.sql"));
+        assertTrue(migrations.containsKey("V1_13__user_auth_providers.sql"));
 
         List<MigrationVersion> versions = new ArrayList<>();
         Set<MigrationVersion> seen = new HashSet<>();
@@ -313,6 +314,22 @@ class FlywayMigrationVerificationTest {
         assertNotNull(v112);
         assertTrue(v112.contains("SET DEFAULT 'ClothesDev'"));
         assertTrue(v112.contains("WHERE store_name = 'MA Atelier'"));
+    }
+
+    @Test
+    void v113MigrationAddsUserAuthProviderColumnsConstraintsAndIndex() throws IOException {
+        String v113 = loadMigrations().get("V1_13__user_auth_providers.sql");
+        assertNotNull(v113);
+        List<String> expectedTokens = List.of(
+                "auth_provider",
+                "linked_providers",
+                "chk_users_auth_provider_valid",
+                "chk_users_linked_providers_non_blank",
+                "idx_users_auth_provider"
+        );
+        for (String token : expectedTokens) {
+            assertTrue(v113.contains(token), "V1_13 missing expected token: " + token);
+        }
     }
 
     @Test
