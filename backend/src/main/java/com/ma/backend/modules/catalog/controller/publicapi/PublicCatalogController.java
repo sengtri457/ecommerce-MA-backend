@@ -89,6 +89,16 @@ public class PublicCatalogController {
         );
     }
 
+    @GetMapping("/colors")
+    public ResponseEntity<SuccessResponse<List<String>>> getAvailableColors() {
+        return ResponseEntity.ok(
+                ApiResponseUtil.success(
+                        "Available colors retrieved successfully",
+                        productService.getAvailableColors()
+                )
+        );
+    }
+
     private void validatePositiveSize(int size) {
         if (size < 1) {
             throw new BadRequestException("Size must be at least 1.");

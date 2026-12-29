@@ -93,13 +93,17 @@ public class ProductSpecification {
                 -> cb.isNull(root.get("deletedAt"));
     }
 
-    public static Specification<Product> hasSizes(List<String> sizes) {
-        return hasSizes(sizes, false);
-    }
-
-    public static Specification<Product> hasSizes(List<String> sizes, boolean activeVariantsOnly) {
+    /** One variant has to match every filter, so "red, size M" never returns a red S and a blue M. */
+    public static Specification<Product> hasVariant(
+            List<String> sizes,
+            List<String> colors,
+            boolean inStockOnly,
+            boolean activeVariantsOnly
+    ) {
         return (root, query, cb) -> {
-            if (sizes == null || sizes.isEmpty()) {
+            boolean bySize = sizes != null && !sizes.isEmpty();
+            boolean byColor = colors != null && !colors.isEmpty();
+            if (!bySize && !byColor && !inStockOnly) {
                 return null;
             }
 
@@ -107,8 +111,16 @@ public class ProductSpecification {
 
             var variants = root.join("variants");
             List<Predicate> predicates = new ArrayList<>();
-            predicates.add(variants.get("size").in(sizes));
             predicates.add(cb.isNull(variants.get("deletedAt")));
+            if (bySize) {
+                predicates.add(variants.get("size").in(sizes));
+            }
+            if (byColor) {
+                predicates.add(variants.get("colorName").in(colors));
+            }
+            if (inStockOnly) {
+                predicates.add(cb.greaterThan(variants.get("stockQuantity"), 0));
+            }
             if (activeVariantsOnly) {
                 predicates.add(cb.isTrue(variants.get("isActive")));
             }

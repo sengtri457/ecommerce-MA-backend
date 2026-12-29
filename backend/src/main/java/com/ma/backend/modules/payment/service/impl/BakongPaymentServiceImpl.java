@@ -141,6 +141,10 @@ public class BakongPaymentServiceImpl implements BakongPaymentService {
                 bakongProperties.getKhqr().getDeepLinkBaseUrl()
         ));
 
+        String deepLink = StringUtils.hasText(generated.deepLink())
+                ? generated.deepLink()
+                : bakongApiClient.createDeepLink(generated.qrPayload());
+
         PaymentTransaction tx = new PaymentTransaction();
         tx.setOrder(order);
         tx.setProvider(PROVIDER_BAKONG);
@@ -152,7 +156,7 @@ public class BakongPaymentServiceImpl implements BakongPaymentService {
         tx.setBillNumber(order.getOrderNumber());
         tx.setKhqrPayload(generated.qrPayload());
         tx.setKhqrMd5(generated.md5());
-        tx.setKhqrDeepLink(generated.deepLink());
+        tx.setKhqrDeepLink(deepLink);
         tx.setExpiresAt(expiresAt);
 
         PaymentTransaction saved = paymentTransactionRepository.save(tx);
@@ -160,7 +164,7 @@ public class BakongPaymentServiceImpl implements BakongPaymentService {
 
         order.setKhqrString(generated.qrPayload());
         order.setKhqrMd5(generated.md5());
-        order.setKhqrDeepLink(generated.deepLink());
+        order.setKhqrDeepLink(deepLink);
         order.setKhqrExpiresAt(expiresAt);
         orderRepository.save(order);
 

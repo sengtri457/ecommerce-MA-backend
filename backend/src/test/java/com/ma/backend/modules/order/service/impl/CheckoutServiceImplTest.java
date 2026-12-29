@@ -32,6 +32,7 @@ import com.ma.backend.modules.payment.enums.PaymentMethod;
 import com.ma.backend.modules.payment.enums.PaymentStatus;
 import com.ma.backend.modules.payment.repository.PaymentStatusHistoryRepository;
 import com.ma.backend.modules.payment.repository.PaymentTransactionRepository;
+import com.ma.backend.modules.payment.service.BakongPaymentService;
 import com.ma.backend.modules.promotion.dto.AppliedPromotionResult;
 import com.ma.backend.modules.promotion.service.PromotionService;
 import com.ma.backend.modules.user.entity.User;
@@ -100,6 +101,9 @@ class CheckoutServiceImplTest {
     @Mock
     private PaymentStatusHistoryRepository paymentStatusHistoryRepository;
 
+    @Mock
+    private BakongPaymentService bakongPaymentService;
+
     private PaymentExpiryProperties paymentExpiryProperties;
     private ShippingPolicyProperties shippingPolicyProperties;
     private RefundProperties refundProperties;
@@ -124,7 +128,8 @@ class CheckoutServiceImplTest {
                 shippingPolicyProperties,
                 refundProperties,
                 paymentTransactionRepository,
-                paymentStatusHistoryRepository
+                paymentStatusHistoryRepository,
+                bakongPaymentService
         );
         lenient().when(storeSettingsService.resolveDefaultPaymentMethod()).thenReturn(PaymentMethod.BAKONG_KHQR);
         lenient().when(storeSettingsService.isPaymentMethodEnabled(any(PaymentMethod.class))).thenReturn(true);
@@ -622,6 +627,48 @@ class CheckoutServiceImplTest {
         verify(inventoryReservationService, never()).reserveStock(any(), any(), any(), anyList(), any());
         verify(paymentTransactionRepository, never()).save(any());
         verify(cartItemRepository, never()).deleteAll(anyList());
+    }
+
+    @Test
+    void switchToCashKeepsAnOrderWhoseQrWasJustPaid() {
+        UUID userId = UUID.randomUUID();
+        Order order = pendingKhqrOrder(userId, Instant.now().plusSeconds(120));
+        when(paymentTransactionRepository.findByOrderIdForUpdate(order.getId()))
+                .thenReturn(List.of(new PaymentTransaction()));
+        when(bakongPaymentService.confirmPaidBeforeExpiry(order.getId())).thenAnswer(inv -> {
+            order.setStatus(OrderStatus.PAID);
+            return true;
+        });
+
+        CheckoutOrderResponse response = checkoutService.switchToCashOnDelivery(order.getId());
+
+        assertEquals(OrderStatus.PAID, response.getStatus());
+        assertEquals("BAKONG_KHQR", response.getPaymentMethod());
+        verify(paymentTransactionRepository, never()).save(any());
+        verify(inventoryReservationService, never()).consumeByOrderId(any());
+    }
+
+    @Test
+    void switchToCashIsRefusedOnceTheTimeToPayIsOver() {
+        Order order = pendingKhqrOrder(UUID.randomUUID(), Instant.now().minusSeconds(1));
+
+        assertThrows(ConflictException.class, () -> checkoutService.switchToCashOnDelivery(order.getId()));
+        assertEquals(OrderStatus.PAYMENT_PENDING, order.getStatus());
+    }
+
+    private Order pendingKhqrOrder(UUID userId, Instant expiresAt) {
+        User user = activeUser(userId);
+        Order order = new Order();
+        order.setId(UUID.randomUUID());
+        order.setCustomer(user);
+        order.setStatus(OrderStatus.PAYMENT_PENDING);
+        order.setPaymentMethod("BAKONG_KHQR");
+        order.setKhqrExpiresAt(expiresAt);
+        order.setCreatedAt(Instant.now());
+        when(currentUserService.getUserId()).thenReturn(userId);
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(orderRepository.findByIdForUpdate(order.getId())).thenReturn(Optional.of(order));
+        return order;
     }
 
     private List<PaymentMethodOptionResponse> defaultPaymentOptions() {

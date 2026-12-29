@@ -30,6 +30,7 @@ When a valid Supabase JWT is presented for a `sub` UUID not yet in `public.users
 |---|---|---|
 | `GET /api/v1/users/me` | Authenticated (active) | Retrieve the current user's profile (`UserResponse`) |
 | `PUT /api/v1/users/me` | Authenticated (active) | Update `fullName`, `phoneNumber`, and `avatarUrl` only |
+| `DELETE /api/v1/users/me` | Authenticated (active customer) | Delete the Supabase sign-in and personal data; the `users` row stays, inactive and without personal data |
 | `GET /api/v1/admin/users/{userId}` | `ROLE_ADMIN` | Inspect any user account |
 | `PATCH /api/v1/admin/users/{userId}/role` | `ROLE_ADMIN` | Promote/change role (`ROLE_ADMIN`, `ROLE_STAFF`, `ROLE_COURIER`, `ROLE_CUSTOMER`); blocks admin self-demotion; logs `AUDIT user_role_changed` |
 | `PATCH /api/v1/admin/users/{userId}/status` | `ROLE_ADMIN` | Activate/deactivate account; blocks admin self-deactivation; logs `AUDIT user_status_changed` |

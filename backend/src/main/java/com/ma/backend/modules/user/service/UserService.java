@@ -16,6 +16,9 @@ public interface UserService {
 
     UserResponse updateCurrentUserProfile(UserProfileUpdateRequest request);
 
+    /** Removes the sign-in and personal data. Orders, refunds and reviews stay, without a name on the account. */
+    void deleteCurrentUserAccount();
+
     Page<UserResponse> getAdminUsers(AdminUserFilterRequest filter, Pageable pageable);
 
     UserResponse getUserById(UUID userId);

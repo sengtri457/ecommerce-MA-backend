@@ -1,10 +1,15 @@
 package com.ma.backend.modules.user.service.impl;
 
 import com.ma.backend.common.exception.BadRequestException;
+import com.ma.backend.common.exception.ConflictException;
 import com.ma.backend.common.exception.ResourceNotFoundException;
 import com.ma.backend.common.exception.UnauthorizedException;
 import com.ma.backend.modules.address.repository.UserAddressRepository;
+import com.ma.backend.modules.cart.repository.CartItemRepository;
 import com.ma.backend.modules.order.repository.OrderRepository;
+import com.ma.backend.modules.payment.repository.RefundRequestRepository;
+import com.ma.backend.modules.recommendation.repository.UserProductViewRepository;
+import com.ma.backend.modules.user.client.SupabaseAuthAdminClient;
 import com.ma.backend.modules.user.dto.request.AdminUserFilterRequest;
 import com.ma.backend.modules.user.dto.request.AdminUserRoleUpdateRequest;
 import com.ma.backend.modules.user.dto.request.AdminUserStatusUpdateRequest;
@@ -39,6 +44,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -59,6 +65,18 @@ class UserServiceImplTest {
     @Mock
     private CurrentUserService currentUserService;
 
+    @Mock
+    private CartItemRepository cartItemRepository;
+
+    @Mock
+    private UserProductViewRepository userProductViewRepository;
+
+    @Mock
+    private RefundRequestRepository refundRequestRepository;
+
+    @Mock
+    private SupabaseAuthAdminClient supabaseAuthAdminClient;
+
     private UserServiceImpl userService;
 
     @BeforeEach
@@ -70,8 +88,34 @@ class UserServiceImplTest {
                 wishlistRepository,
                 userAddressRepository,
                 userMapper,
-                currentUserService
+                currentUserService,
+                cartItemRepository,
+                userProductViewRepository,
+                refundRequestRepository,
+                supabaseAuthAdminClient
         );
+    }
+
+    @Test
+    void deleteAccountRejectsStaffAndOpenOrdersOrRefunds() {
+        UUID userId = UUID.randomUUID();
+        when(currentUserService.getUserId()).thenReturn(userId);
+
+        when(userRepository.findByIdForUpdate(userId))
+                .thenReturn(Optional.of(createUser(userId, Role.ROLE_ADMIN, true)));
+        assertThrows(BadRequestException.class, () -> userService.deleteCurrentUserAccount());
+
+        when(userRepository.findByIdForUpdate(userId))
+                .thenReturn(Optional.of(createUser(userId, Role.ROLE_CUSTOMER, true)));
+        when(orderRepository.existsByCustomerIdAndStatusNotIn(ArgumentMatchers.eq(userId), any()))
+                .thenReturn(true, false);
+        assertThrows(ConflictException.class, () -> userService.deleteCurrentUserAccount());
+
+        when(refundRequestRepository.existsByCustomerIdAndStatusIn(ArgumentMatchers.eq(userId), any()))
+                .thenReturn(true);
+        assertThrows(ConflictException.class, () -> userService.deleteCurrentUserAccount());
+
+        verifyNoInteractions(supabaseAuthAdminClient);
     }
 
     @Test

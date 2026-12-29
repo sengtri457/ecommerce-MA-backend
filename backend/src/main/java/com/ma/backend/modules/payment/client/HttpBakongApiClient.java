@@ -17,6 +17,8 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.math.BigDecimal;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 @Slf4j
 @Component
@@ -26,6 +28,7 @@ public class HttpBakongApiClient implements BakongApiClient {
     private static final long MAX_CLIENT_RETRY_AFTER_SECONDS = 30L;
     private static final long MAX_RETRY_SLEEP_MS = 2000L;
     private static final int MAX_SAFE_MESSAGE_LEN = 160;
+    private static final long DEEP_LINK_TIMEOUT_MS = 3000L;
 
     private final RestClient bakongRestClient;
     private final BakongProperties properties;
@@ -102,6 +105,33 @@ public class HttpBakongApiClient implements BakongApiClient {
         }
 
         return parseResponse(rawBody, trimmedToken);
+    }
+
+    @Override
+    public String createDeepLink(String qrPayload) {
+        // The shopper is waiting for the QR, so give up long before the normal timeout.
+        return CompletableFuture.supplyAsync(() -> requestDeepLink(qrPayload), Thread::startVirtualThread)
+                .completeOnTimeout(null, DEEP_LINK_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                .exceptionally(ex -> {
+                    log.warn("Bakong did not create an app link: {}", ex.getMessage());
+                    return null;
+                })
+                .join();
+    }
+
+    private String requestDeepLink(String qrPayload) {
+        String body = bakongRestClient.post()
+                .uri("/v1/generate_deeplink_by_qr")
+                .contentType(MediaType.APPLICATION_JSON)
+                .accept(MediaType.APPLICATION_JSON)
+                .body(Map.of("qr", qrPayload))
+                .retrieve()
+                .body(String.class);
+        if (!StringUtils.hasText(body)) {
+            return null;
+        }
+        String link = extractText(objectMapper.readTree(body).path("data").path("shortLink"));
+        return link != null && link.startsWith("https://") ? link : null;
     }
 
     private BakongTransactionCheckResult parseResponse(String rawBody, String secretToken) {

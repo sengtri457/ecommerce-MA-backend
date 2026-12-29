@@ -108,7 +108,7 @@ Every endpoint wraps payloads in one of three JSON envelopes (`docs/API_CONTRACT
 |---|---|
 | `HomeScreen` | `GET /api/v1/storefront/banners`, `GET /api/v1/storefront/settings`, `GET /api/v1/catalog/departments`, `GET /api/v1/catalog/products/homepage?size=4`, `GET /api/v1/catalog/departments/{departmentId}/products?size=4` |
 | `CategoryScreen` | `GET /api/v1/catalog/departments`, `GET /api/v1/catalog/departments/{departmentId}/categories` |
-| `ProductListScreen` + `FilterBottomSheet` | `GET /api/v1/catalog/products` (`searchTerm`, `departmentId`, `categoryId`, `subcategoryId`, `minPrice`, `maxPrice`, `sizes`, `isNew`, `isFeatured`, `page`, `size`, `sort`), `GET /api/v1/catalog/sizes` |
+| `ProductListScreen` + `FilterBottomSheet` | `GET /api/v1/catalog/products` (`searchTerm`, `departmentId`, `categoryId`, `subcategoryId`, `minPrice`, `maxPrice`, `sizes`, `colors`, `inStock`, `isNew`, `isFeatured`, `page`, `size`, `sort`), `GET /api/v1/catalog/sizes`, `GET /api/v1/catalog/colors` |
 | `ProductDetailScreen` | `GET /api/v1/catalog/products/{id}`, `GET /api/v1/catalog/products?categoryId=...&size=6` (related), `GET /api/v1/wishlist/check/{productId}`, `POST /api/v1/cart/items` (`{variantId, quantity}`) |
 | `RateProductBottomSheet` + Reviews | `GET /api/v1/catalog/products/{productId}/reviews`, `GET /api/v1/catalog/products/{productId}/reviews/summary`, `GET /api/v1/products/{productId}/reviews/me`, `POST/PUT/DELETE /api/v1/products/{productId}/reviews` |
 | `WishlistScreen` | `GET /api/v1/wishlist?page=0&size=20` (includes active `variants`), `POST /api/v1/wishlist/{productId}`, `DELETE /api/v1/wishlist/{productId}` |
@@ -122,10 +122,10 @@ Every endpoint wraps payloads in one of three JSON envelopes (`docs/API_CONTRACT
 | `CheckoutScreen` | `GET /api/v1/address`, `POST /api/v1/checkout/preview`, `POST /api/v1/checkout/place-order` (`Idempotency-Key`) | Select address and payment method from `availablePaymentMethods` (show disabled options with `unavailableReason`), preview totals + `estimatedShipDate` + `refundWindowDays`, place order |
 | `KhqrPaymentScreen` | `POST /api/v1/payments/khqr/initiate`, `POST /api/v1/payments/khqr/verify/{orderId}`, `GET /api/v1/payments/khqr/status/{orderId}` | Render `qrPayload` QR, `expiresAt` countdown, optional `deepLink`, poll payment verification until `PAID` |
 | `OrderHistoryScreen` | `GET /api/v1/orders?page=0&size=20` | List customer orders with status badge and `estimatedShipDate` |
-| `OrderDetailScreen` | `GET /api/v1/orders/{orderId}`, `POST /api/v1/orders/{orderId}/cancel` | Show items, totals, **`estimatedShipDate`**, **`refundPolicySummary` / `refundEligibleUntil`**, and Cancel/Refund actions |
+| `OrderDetailScreen` | `GET /api/v1/orders/{orderId}`, `POST /api/v1/orders/{orderId}/cancel`, `POST /api/v1/orders/{orderId}/pay-on-delivery` | Show items, totals, **`estimatedShipDate`**, **`refundPolicySummary` / `refundEligibleUntil`**, and Cancel/Refund actions |
 | `RefundRequestScreen` | `POST /api/v1/orders/{orderId}/refund-request` (`Idempotency-Key`), `GET /api/v1/orders/{orderId}/refund-request`, `GET /api/v1/refunds` | Submit and inspect refund status (`REQUESTED`, `APPROVED`, `REJECTED`, `COMPLETED`) |
 | `SavedAddressesScreen` | `GET/POST/PUT/DELETE /api/v1/address`, `PATCH /api/v1/address/{addressId}/default` | Manage saved addresses (must capture **`recipientName`** and **`phone`**) |
-| `EditProfileScreen` | `PUT /api/v1/users/me` | Update `fullName`, `phoneNumber`, `avatarUrl` |
+| `EditProfileScreen` | `PUT /api/v1/users/me`, `DELETE /api/v1/users/me` | Update `fullName`, `phoneNumber`, `avatarUrl`; delete the account |
 
 ### DTO Field Translation Table (`Ecormmerce_MA` ↔ Backend)
 

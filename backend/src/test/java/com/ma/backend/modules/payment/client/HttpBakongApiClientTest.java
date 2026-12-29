@@ -91,6 +91,25 @@ class HttpBakongApiClientTest {
     }
 
     @Test
+    void appLinkComesFromBakongAndAnyFailureGivesNone() {
+        String url = "https://api-bakong.nbc.gov.kh/v1/generate_deeplink_by_qr";
+        mockServer.expect(requestTo(url))
+                .andExpect(content().json("{\"qr\":\"000201\"}"))
+                .andRespond(withSuccess(
+                        "{\"responseCode\":0,\"data\":{\"shortLink\":\"https://bakong.page.link/abc\"}}",
+                        MediaType.APPLICATION_JSON
+                ));
+        mockServer.expect(requestTo(url)).andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
+        mockServer.expect(requestTo(url))
+                .andRespond(withSuccess("{\"responseCode\":1,\"data\":null}", MediaType.APPLICATION_JSON));
+
+        assertEquals("https://bakong.page.link/abc", client.createDeepLink("000201"));
+        assertNull(client.createDeepLink("000201"));
+        assertNull(client.createDeepLink("000201"));
+        mockServer.verify();
+    }
+
+    @Test
     void mapsNotFoundAndFailedOutcomesCleanly() {
         mockServer.expect(requestTo("https://api-bakong.nbc.gov.kh/v1/check_transaction_by_md5"))
                 .andRespond(withSuccess("{\"responseCode\":1,\"responseMessage\":\"Transaction could not be found.\"}", MediaType.APPLICATION_JSON));

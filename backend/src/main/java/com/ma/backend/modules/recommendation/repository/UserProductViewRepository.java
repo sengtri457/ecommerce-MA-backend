@@ -9,4 +9,6 @@ import java.util.UUID;
 public interface UserProductViewRepository extends JpaRepository<UserProductView, UserProductViewId> {
 
     long countByIdUserId(UUID userId);
+
+    void deleteByIdUserId(UUID userId);
 }

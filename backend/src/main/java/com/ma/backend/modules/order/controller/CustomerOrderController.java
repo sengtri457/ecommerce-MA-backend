@@ -5,8 +5,10 @@ import com.ma.backend.common.response.SuccessResponse;
 import com.ma.backend.common.util.ApiResponseUtil;
 import com.ma.backend.modules.order.dto.request.OrderActionNoteRequest;
 import com.ma.backend.modules.order.dto.request.OrderFilterRequest;
+import com.ma.backend.modules.order.dto.response.CheckoutOrderResponse;
 import com.ma.backend.modules.order.dto.response.OrderDetailResponse;
 import com.ma.backend.modules.order.dto.response.OrderSummaryResponse;
+import com.ma.backend.modules.order.service.CheckoutService;
 import com.ma.backend.modules.order.service.OrderService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -31,6 +33,7 @@ import java.util.UUID;
 public class CustomerOrderController {
 
     private final OrderService orderService;
+    private final CheckoutService checkoutService;
 
     @GetMapping
     public ResponseEntity<PaginationResponse<List<OrderSummaryResponse>>> getCustomerOrders(
@@ -53,6 +56,18 @@ public class CustomerOrderController {
                 ApiResponseUtil.success(
                         "Order retrieved successfully",
                         orderService.getCustomerOrderDetail(orderId)
+                )
+        );
+    }
+
+    @PostMapping("/{orderId}/pay-on-delivery")
+    public ResponseEntity<SuccessResponse<CheckoutOrderResponse>> switchToCashOnDelivery(
+            @PathVariable UUID orderId
+    ) {
+        return ResponseEntity.ok(
+                ApiResponseUtil.success(
+                        "Order payment method updated successfully",
+                        checkoutService.switchToCashOnDelivery(orderId)
                 )
         );
     }

@@ -35,6 +35,8 @@ public interface ProductService {
 
     List<String> getAvailableSizes();
 
+    List<String> getAvailableColors();
+
     Page<AdminDeletedProductResponse> getDeletedProducts(AdminDeletedProductFilterRequest filter, Pageable pageable);
     void restoreProduct(Integer productId);
     void hardDeleteProduct(Integer productId);

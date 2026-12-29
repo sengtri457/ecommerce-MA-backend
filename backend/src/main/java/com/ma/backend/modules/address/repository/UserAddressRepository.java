@@ -18,6 +18,8 @@ public interface UserAddressRepository extends JpaRepository<UserAddress, UUID> 
 
     int countByUserId(UUID userId);
 
+    void deleteByUserId(UUID userId);
+
     @Modifying
     @Query(value = """
     UPDATE user_addresses
