@@ -12,11 +12,11 @@ import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.DisabledException;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.net.URI;
 import java.util.Collection;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
@@ -33,8 +33,10 @@ public class UserProvisioningServiceImpl implements UserProvisioningService {
 
     private final UserRepository userRepository;
 
+    // Intentionally omits an outer @Transactional wrapper so each repository call runs in its own
+    // transaction; a DataIntegrityViolationException on saveAndFlush rolls back cleanly instead of
+    // poisoning the PostgreSQL session (SQLState 25P02 / UnexpectedRollbackException) before recovery.
     @Override
-    @Transactional
     public User resolveOrProvisionFromJwt(Jwt jwt) {
         if (jwt == null || !StringUtils.hasText(jwt.getSubject())) {
             throw new BadCredentialsException("Invalid authentication subject");
@@ -89,7 +91,7 @@ public class UserProvisioningServiceImpl implements UserProvisioningService {
                 return verifyActive(racedUser.get());
             }
             log.warn(
-                    "Identity conflict provisioning userId={} authProvider={}: email already linked to another user record",
+                    "Identity conflict provisioning userId={} authProvider={}: data integrity constraint violated",
                     userId,
                     providerClaims.primary()
             );
@@ -108,10 +110,12 @@ public class UserProvisioningServiceImpl implements UserProvisioningService {
         if (!providerClaims.includesGoogle() || userMetadata == null || !userMetadata.containsKey("email_verified")) {
             return;
         }
+        // Note: user_metadata is client-editable in Supabase; authoritative Google email verification
+        // must also be enforced in Supabase Auth provider settings.
         Object verified = userMetadata.get("email_verified");
-        boolean explicitlyUnverified = Boolean.FALSE.equals(verified)
-                || (verified instanceof String str && "false".equalsIgnoreCase(str.trim()));
-        if (explicitlyUnverified) {
+        boolean explicitlyVerified = Boolean.TRUE.equals(verified)
+                || (verified instanceof String str && "true".equalsIgnoreCase(str.trim()));
+        if (!explicitlyVerified) {
             throw new BadCredentialsException("Google account email is not verified");
         }
     }
@@ -124,14 +128,29 @@ public class UserProvisioningServiceImpl implements UserProvisioningService {
     ) {
         boolean dirty = false;
 
-        if (providerClaims.hasExplicitProvider() && providerClaims.primary() != user.getAuthProvider()) {
+        // Preserve the original signup authProvider once set; only sync linkedProviders.
+        if (user.getAuthProvider() == null && providerClaims.hasExplicitProvider()) {
             user.setAuthProvider(providerClaims.primary());
             dirty = true;
         }
-        if (providerClaims.hasMetadata() && !providerClaims.linkedProviders().equals(user.getLinkedProviders())) {
-            user.setLinkedProviders(providerClaims.linkedProviders());
-            dirty = true;
+
+        if (providerClaims.hasProvidersList()) {
+            if (!providerClaims.linkedProviders().equals(user.getLinkedProviders())) {
+                user.setLinkedProviders(providerClaims.linkedProviders());
+                dirty = true;
+            }
+        } else if (providerClaims.hasExplicitProvider()) {
+            List<String> existingLinked = AuthProvider.parseLinkedProviders(
+                    user.getLinkedProviders(),
+                    user.getAuthProvider()
+            );
+            String merged = AuthProvider.normalizeLinkedProviders(providerClaims.primary(), existingLinked);
+            if (!merged.equals(user.getLinkedProviders())) {
+                user.setLinkedProviders(merged);
+                dirty = true;
+            }
         }
+
         if (applySafeProfileMetadata(user, jwt, userMetadata, false)) {
             dirty = true;
         }
@@ -189,14 +208,28 @@ public class UserProvisioningServiceImpl implements UserProvisioningService {
         Collection<?> rawProviders = (appMetadata.get("providers") instanceof Collection<?> c) ? c : null;
 
         boolean hasExplicitProvider = rawProvider != null;
-        boolean hasProvidersList = rawProviders != null && !rawProviders.isEmpty();
+        String firstListProvider = firstNonBlankProvider(rawProviders);
+        boolean hasProvidersList = firstListProvider != null;
         if (!hasExplicitProvider && !hasProvidersList) {
             return new ProviderClaims(AuthProvider.EMAIL, AuthProvider.EMAIL.name(), false, false);
         }
 
-        AuthProvider primary = AuthProvider.fromSupabaseClaim(rawProvider);
+        AuthProvider primary = AuthProvider.fromSupabaseClaim(hasExplicitProvider ? rawProvider : firstListProvider);
         String linked = AuthProvider.normalizeLinkedProviders(primary, rawProviders);
-        return new ProviderClaims(primary, linked, true, hasExplicitProvider);
+        return new ProviderClaims(primary, linked, hasExplicitProvider, hasProvidersList);
+    }
+
+    private String firstNonBlankProvider(Collection<?> rawProviders) {
+        if (rawProviders == null) {
+            return null;
+        }
+        for (Object entry : rawProviders) {
+            String value = asNonBlankString(entry);
+            if (value != null) {
+                return value;
+            }
+        }
+        return null;
     }
 
     private String extractFullName(Map<?, ?> metadata) {
@@ -227,8 +260,13 @@ public class UserProvisioningServiceImpl implements UserProvisioningService {
         if (metadata == null) {
             return null;
         }
-        String candidate = firstNonBlankString(metadata, "avatar_url", "picture");
-        return sanitizeHttpsUrl(candidate);
+        for (String key : new String[]{"avatar_url", "picture"}) {
+            String sanitized = sanitizeHttpsUrl(asNonBlankString(metadata.get(key)));
+            if (sanitized != null) {
+                return sanitized;
+            }
+        }
+        return null;
     }
 
     private String sanitizeHttpsUrl(String rawUrl) {
@@ -241,7 +279,9 @@ public class UserProvisioningServiceImpl implements UserProvisioningService {
         }
         try {
             URI uri = URI.create(trimmed);
-            if ("https".equalsIgnoreCase(uri.getScheme()) && StringUtils.hasText(uri.getHost())) {
+            if ("https".equalsIgnoreCase(uri.getScheme())
+                    && StringUtils.hasText(uri.getHost())
+                    && uri.getUserInfo() == null) {
                 return trimmed;
             }
         } catch (IllegalArgumentException ignored) {
@@ -275,8 +315,8 @@ public class UserProvisioningServiceImpl implements UserProvisioningService {
     private record ProviderClaims(
             AuthProvider primary,
             String linkedProviders,
-            boolean hasMetadata,
-            boolean hasExplicitProvider
+            boolean hasExplicitProvider,
+            boolean hasProvidersList
     ) {
         boolean includesGoogle() {
             return primary == AuthProvider.GOOGLE
