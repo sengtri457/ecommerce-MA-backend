@@ -266,6 +266,28 @@ public class OrderServiceImpl implements OrderService {
 
     @Override
     @Transactional
+    public void markCashOrderPaidByKhqr(UUID orderId, String paymentTransactionId) {
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new ResourceNotFoundException("Order not found."));
+        String note = "KHQR payment confirmed after the switch to cash: do not collect cash";
+        cancelPendingPaymentsIfPresent(orderId, "PAID_BY_KHQR", note);
+        order.setPaymentMethod(PaymentMethod.BAKONG_KHQR.name());
+        order.setPaymentTransactionId(paymentTransactionId);
+        Order saved = orderRepository.save(order);
+        // The order keeps its status. The PAID entry gives the refund window and the receipt their payment date.
+        recordHistory(saved, order.getStatus(), OrderStatus.PAID, null, note);
+    }
+
+    @Override
+    @Transactional
+    public void addOrderNote(UUID orderId, String note) {
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new ResourceNotFoundException("Order not found."));
+        recordHistory(order, order.getStatus(), order.getStatus(), null, note);
+    }
+
+    @Override
+    @Transactional
     public OrderDetailResponse expireUnpaidOrder(UUID orderId, String note) {
         Order order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new ResourceNotFoundException("Order not found."));

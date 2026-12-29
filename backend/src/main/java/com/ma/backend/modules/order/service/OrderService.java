@@ -37,5 +37,11 @@ public interface OrderService {
 
     OrderDetailResponse markOrderPaid(UUID orderId, String paymentTransactionId, String note);
 
+    /** For a cash order whose earlier QR turned out to be paid: the courier must not collect cash. */
+    void markCashOrderPaidByKhqr(UUID orderId, String paymentTransactionId);
+
+    /** Adds a line to the order history without changing the status. */
+    void addOrderNote(UUID orderId, String note);
+
     OrderDetailResponse expireUnpaidOrder(UUID orderId, String note);
 }

@@ -30,6 +30,9 @@ import java.util.UUID;
 @NoArgsConstructor
 public class PaymentTransaction {
 
+    /** Failure reason of a QR closed by a switch to cash. It stays until Bakong has said whether the QR was paid. */
+    public static final String SWITCHED_TO_CASH = "Customer switched to Cash on Delivery";
+
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;

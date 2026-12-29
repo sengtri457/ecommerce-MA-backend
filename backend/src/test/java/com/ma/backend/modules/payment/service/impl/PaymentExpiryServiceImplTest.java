@@ -34,6 +34,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -222,6 +223,20 @@ class PaymentExpiryServiceImplTest {
         verify(bakongPaymentService, times(3)).confirmPaidBeforeExpiry(any());
         verify(orderService, times(1)).expireUnpaidOrder(any(), any());
         verify(orderService).expireUnpaidOrder(eq(neverOpenedPayment), any());
+    }
+
+    @Test
+    void asksAboutOldQrsOfCashOrdersUntilBakongKeepsFailing() {
+        Instant now = Instant.parse("2026-12-14T10:30:00Z");
+        List<UUID> ids = java.util.stream.Stream.generate(UUID::randomUUID).limit(5).toList();
+        when(paymentTransactionRepository.findOrderIdsWithExpiredQr(
+                eq(PaymentTransaction.SWITCHED_TO_CASH), eq(now), any(Pageable.class))).thenReturn(ids);
+        doThrow(new PaymentProviderException("Bakong down"))
+                .when(bakongPaymentService).settleQrAfterSwitchToCash(any());
+
+        service.processExpiredOrders(now);
+
+        verify(bakongPaymentService, times(3)).settleQrAfterSwitchToCash(any());
     }
 
     private Order pendingOrder(UUID orderId, Instant expiresAt) {

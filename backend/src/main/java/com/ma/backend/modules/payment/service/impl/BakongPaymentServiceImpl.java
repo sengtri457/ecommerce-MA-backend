@@ -2,6 +2,7 @@ package com.ma.backend.modules.payment.service.impl;
 
 import com.ma.backend.common.exception.BadRequestException;
 import com.ma.backend.common.exception.ConflictException;
+import com.ma.backend.common.exception.PaymentProviderException;
 import com.ma.backend.common.exception.PaymentVerificationMismatchException;
 import com.ma.backend.common.exception.ResourceNotFoundException;
 import com.ma.backend.common.exception.UnauthorizedException;
@@ -22,6 +23,7 @@ import com.ma.backend.modules.payment.dto.response.KhqrPaymentResponse;
 import com.ma.backend.modules.payment.dto.response.PaymentStatusHistoryResponse;
 import com.ma.backend.modules.payment.entity.PaymentStatusHistory;
 import com.ma.backend.modules.payment.entity.PaymentTransaction;
+import com.ma.backend.modules.payment.enums.PaymentMethod;
 import com.ma.backend.modules.payment.enums.PaymentStatus;
 import com.ma.backend.modules.payment.khqr.GeneratedKhqr;
 import com.ma.backend.modules.payment.khqr.KhqrGenerationRequest;
@@ -262,7 +264,8 @@ public class BakongPaymentServiceImpl implements BakongPaymentService {
     }
 
     @Override
-    @Transactional(noRollbackFor = PaymentVerificationMismatchException.class)
+    // The switch to cash goes on without an answer from Bakong, so that must not undo its transaction.
+    @Transactional(noRollbackFor = {PaymentVerificationMismatchException.class, PaymentProviderException.class})
     public boolean confirmPaidBeforeExpiry(UUID orderId) {
         // Without a token Bakong can never answer, and waiting would hold the stock forever.
         if (!StringUtils.hasText(bakongProperties.getApi().getToken())) {
@@ -275,6 +278,26 @@ public class BakongPaymentServiceImpl implements BakongPaymentService {
             return false;
         }
         return verifyLockedBakongOrder(order, "EXPIRY_WORKER", true).payment().getStatus() == PaymentStatus.PAID;
+    }
+
+    @Override
+    @Transactional(noRollbackFor = PaymentVerificationMismatchException.class)
+    public void settleQrAfterSwitchToCash(UUID orderId) {
+        String source = "SWITCHED_TO_COD_CHECK";
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new ResourceNotFoundException("Order not found."));
+        for (PaymentTransaction payment : paymentTransactionRepository.findByOrderIdForUpdate(orderId)) {
+            if (!PaymentTransaction.SWITCHED_TO_CASH.equals(payment.getFailureReason())) {
+                continue;
+            }
+            // Without a token Bakong can never answer, so asking again every minute would be pointless.
+            if (StringUtils.hasText(bakongProperties.getApi().getToken())) {
+                checkWithBakong(order, payment, source);
+            }
+            if (PaymentTransaction.SWITCHED_TO_CASH.equals(payment.getFailureReason())) {
+                expireStalePendingTransaction(payment, Instant.now(), source, "KHQR expired unpaid after the switch to cash");
+            }
+        }
     }
 
     private VerificationOutcome verifyPaymentInternal(
@@ -368,6 +391,17 @@ public class BakongPaymentServiceImpl implements BakongPaymentService {
         }
 
         String txHash = result.transactionHash().trim();
+        boolean switchedToCash = PaymentMethod.CASH_ON_DELIVERY.name().equalsIgnoreCase(order.getPaymentMethod());
+        if (switchedToCash && (order.getStatus() == OrderStatus.DELIVERED || order.getStatus() == OrderStatus.REFUNDED)) {
+            // An order has one PAID payment, and here that is the cash.
+            String reason = "This order was paid by KHQR and in cash. The KHQR payment must be refunded.";
+            payment.setProviderTransactionId(txHash);
+            markFailed(payment, previousStatus, now, source, reason, redactedJson);
+            orderService.addOrderNote(order.getId(), reason + " KHQR transaction: " + txHash);
+            log.warn("orderId={} was paid by KHQR and in cash; manual refund needed", order.getId());
+            return new VerificationOutcome(payment, order.getStatus());
+        }
+
         payment.setStatus(PaymentStatus.PAID);
         payment.setProviderTransactionId(txHash);
         payment.setVerifiedAt(now);
@@ -383,6 +417,14 @@ public class BakongPaymentServiceImpl implements BakongPaymentService {
         // The stock is already back on sale, so a cancelled order must not be revived.
         if (orderCancelled) {
             log.warn("Payment confirmed for cancelled orderId={}; manual refund needed", order.getId());
+            if (switchedToCash) {
+                orderService.addOrderNote(order.getId(),
+                        "This cancelled order was paid by KHQR. The payment must be refunded. KHQR transaction: " + txHash);
+            }
+            return new VerificationOutcome(saved, order.getStatus());
+        }
+        if (switchedToCash) {
+            orderService.markCashOrderPaidByKhqr(order.getId(), txHash);
             return new VerificationOutcome(saved, order.getStatus());
         }
 

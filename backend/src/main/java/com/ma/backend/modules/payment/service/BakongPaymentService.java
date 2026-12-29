@@ -26,4 +26,10 @@ public interface BakongPaymentService {
 
     /** Last check before an unpaid order is cancelled. Throws PaymentProviderException when Bakong cannot answer. */
     boolean confirmPaidBeforeExpiry(UUID orderId);
+
+    /**
+     * Asks whether the QR of an order that changed to cash was paid after all. If so the order goes back to KHQR, or
+     * is noted for a refund when the cash was already collected. Throws PaymentProviderException when Bakong cannot answer.
+     */
+    void settleQrAfterSwitchToCash(UUID orderId);
 }
