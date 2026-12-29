@@ -51,6 +51,23 @@ class ProfileConfigurationTest {
     }
 
     @Test
+    void supabasePropertiesEnforceAuthenticatedJwtAudienceAndConfigurableAlgorithms() throws IOException {
+        ClassPathResource resource = new ClassPathResource("application-supabase.properties");
+        Properties props = new Properties();
+        try (var in = resource.getInputStream()) {
+            props.load(in);
+        }
+        assertEquals(
+                "${SUPABASE_JWS_ALGORITHMS:ES256}",
+                props.getProperty("spring.security.oauth2.resourceserver.jwt.jws-algorithms")
+        );
+        assertEquals(
+                "${SUPABASE_JWT_AUDIENCES:authenticated}",
+                props.getProperty("spring.security.oauth2.resourceserver.jwt.audiences")
+        );
+    }
+
+    @Test
     void supabaseValidatorFailsFastWhenRequiredPropertiesAreMissing() {
         MockEnvironment env = new MockEnvironment()
                 .withProperty("spring.datasource.url", "jdbc:postgresql://${SUPABASE_DB_HOST}:5432/postgres")
