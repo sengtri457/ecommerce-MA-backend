@@ -14,5 +14,7 @@ public class ProductFilterRequest extends BaseProductFilterRequest {
     private Boolean isFeatured;
     private Boolean active;
     private List<String> sizes = new ArrayList<>();
+    private List<String> colors = new ArrayList<>();
+    private Boolean inStock;
 }
 

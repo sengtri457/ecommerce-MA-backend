@@ -46,6 +46,8 @@ public interface OrderRepository extends JpaRepository<Order, UUID>, JpaSpecific
 
     long countByCustomerId(UUID customerId);
 
+    boolean existsByCustomerIdAndStatusNotIn(UUID customerId, Collection<OrderStatus> statuses);
+
     @Query("""
             SELECT COALESCE(SUM(o.totalAmount), 0)
             FROM Order o

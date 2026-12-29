@@ -6,6 +6,7 @@ import com.ma.backend.common.exception.ResourceNotFoundException;
 import com.ma.backend.modules.order.dto.response.OrderDetailResponse;
 import com.ma.backend.modules.order.dto.response.OrderSummaryResponse;
 import com.ma.backend.modules.order.enums.OrderStatus;
+import com.ma.backend.modules.order.service.CheckoutService;
 import com.ma.backend.modules.order.service.OrderService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -40,12 +41,15 @@ class OrderControllerTest {
     @Mock
     private OrderService orderService;
 
+    @Mock
+    private CheckoutService checkoutService;
+
     private MockMvc mockMvc;
 
     @BeforeEach
     void setUp() {
         mockMvc = MockMvcBuilders.standaloneSetup(
-                        new CustomerOrderController(orderService),
+                        new CustomerOrderController(orderService, checkoutService),
                         new AdminOrderController(orderService)
                 )
                 .setControllerAdvice(new GlobalExceptionHandler())

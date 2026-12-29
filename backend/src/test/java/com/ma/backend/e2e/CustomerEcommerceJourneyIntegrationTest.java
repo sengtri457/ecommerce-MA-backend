@@ -1,8 +1,10 @@
 package com.ma.backend.e2e;
 
+import com.ma.backend.common.exception.ApiException;
 import com.ma.backend.config.RequestIdFilter;
 import com.ma.backend.modules.payment.client.BakongApiClient;
 import com.ma.backend.modules.payment.client.BakongTransactionCheckResult;
+import com.ma.backend.modules.user.client.SupabaseAuthAdminClient;
 import jakarta.servlet.Filter;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -11,6 +13,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
@@ -36,7 +39,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -73,6 +80,9 @@ class CustomerEcommerceJourneyIntegrationTest {
 
     @MockitoBean
     private BakongApiClient bakongApiClient;
+
+    @MockitoBean
+    private SupabaseAuthAdminClient supabaseAuthAdminClient;
 
     private MockMvc mockMvc;
 
@@ -1100,6 +1110,125 @@ class CustomerEcommerceJourneyIntegrationTest {
                 Integer.class,
                 orderUuid
         ));
+    }
+
+    @Test
+    void catalogFiltersMatchColorSizeAndStockOnOneVariant() throws Exception {
+        mockMvc.perform(get("/api/v1/catalog/colors"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload[0]").value("Charcoal"))
+                .andExpect(jsonPath("$.payload[1]").value("Ivory"));
+
+        jdbcTemplate.update(
+                """
+                INSERT INTO product_variants (id, product_id, sku, color_name, color_hex, size, stock_quantity, is_active)
+                VALUES (?, ?, 'MA-COAT-S', 'Ivory', '#FFFFF0', 'S', 0, TRUE)
+                """,
+                UUID.randomUUID(), productAId
+        );
+        assertProductCount(2, "colors", "Ivory");
+        assertProductCount(1, "colors", "Ivory", "inStock", "true");
+        assertProductCount(2, "colors", "Ivory", "colors", "Charcoal", "inStock", "true");
+        // The coat has Ivory and it has M, but not an Ivory M.
+        assertProductCount(0, "colors", "Ivory", "sizes", "M");
+        assertProductCount(2, "inStock", "false");
+    }
+
+    private void assertProductCount(int expected, String... params) throws Exception {
+        var request = get("/api/v1/catalog/products");
+        for (int i = 0; i < params.length; i += 2) {
+            request.param(params[i], params[i + 1]);
+        }
+        mockMvc.perform(request)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(expected));
+    }
+
+    @Test
+    void customerSwitchesUnpaidOrderToCashThenDeletesAccount() throws Exception {
+        UUID customerId = UUID.randomUUID();
+        String token = "supabase-e2e-self-service";
+        stubSupabaseJwt(token, customerId, "self.service@example.com", "Self Service");
+        String otherToken = "supabase-e2e-other";
+        stubSupabaseJwt(otherToken, UUID.randomUUID(), "other@example.com", "Other");
+
+        String addressId = createDefaultAddress(token);
+        addToCart(token, activeVariantAId, 2);
+        String orderId = placeOrder(token, addressId, "idem-switch").path("orderId").asString();
+        UUID orderUuid = UUID.fromString(orderId);
+
+        when(bakongApiClient.createDeepLink(anyString())).thenReturn("https://bakong.page.link/abc");
+        when(bakongApiClient.checkTransactionByMd5(anyString())).thenReturn(new BakongTransactionCheckResult(
+                BakongTransactionCheckResult.Outcome.NOT_FOUND, 1, "Not found",
+                null, null, null, null, null, null, null, null
+        ));
+        mockMvc.perform(post("/api/v1/payments/khqr/initiate")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"orderId\": \"" + orderId + "\"}"))
+                .andExpect(status().is2xxSuccessful())
+                .andExpect(jsonPath("$.payload.deepLink").value("https://bakong.page.link/abc"));
+
+        mockMvc.perform(post("/api/v1/orders/{orderId}/pay-on-delivery", orderId)
+                        .header("Authorization", "Bearer " + otherToken))
+                .andExpect(status().isNotFound());
+
+        // Twice, because a lost answer makes the app ask again.
+        for (int i = 0; i < 2; i++) {
+            mockMvc.perform(post("/api/v1/orders/{orderId}/pay-on-delivery", orderId)
+                            .header("Authorization", "Bearer " + token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.payload.status").value("PROCESSING"))
+                    .andExpect(jsonPath("$.payload.paymentMethod").value("CASH_ON_DELIVERY"))
+                    .andExpect(jsonPath("$.payload.paymentExpiresAt").doesNotExist());
+        }
+        assertEquals(3, currentVariantStock(activeVariantAId));
+        assertEquals("CONSUMED", jdbcTemplate.queryForObject(
+                "SELECT status FROM inventory_reservations WHERE order_id = ?", String.class, orderUuid));
+        assertEquals("FAILED", jdbcTemplate.queryForObject(
+                "SELECT status FROM payment_transactions WHERE order_id = ? AND provider = 'BAKONG_KHQR'",
+                String.class, orderUuid));
+        assertEquals("PENDING", jdbcTemplate.queryForObject(
+                "SELECT status FROM payment_transactions WHERE order_id = ? AND provider = 'CASH_ON_DELIVERY'",
+                String.class, orderUuid));
+
+        mockMvc.perform(delete("/api/v1/users/me").header("Authorization", "Bearer " + token))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("ACCOUNT_HAS_OPEN_ORDERS"));
+        mockMvc.perform(post("/api/v1/orders/{orderId}/cancel", orderId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk());
+        addToCart(token, activeVariantAId, 1);
+
+        // When Supabase fails, nothing may be lost.
+        doThrow(new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "ACCOUNT_DELETION_UNAVAILABLE", "Later"))
+                .when(supabaseAuthAdminClient).deleteUser(customerId);
+        mockMvc.perform(delete("/api/v1/users/me").header("Authorization", "Bearer " + token))
+                .andExpect(status().isServiceUnavailable());
+        assertEquals("self.service@example.com", jdbcTemplate.queryForObject(
+                "SELECT email FROM users WHERE id = ?", String.class, customerId));
+        assertEquals(1, rowsOf("user_addresses", customerId));
+
+        doNothing().when(supabaseAuthAdminClient).deleteUser(customerId);
+        mockMvc.perform(delete("/api/v1/users/me").header("Authorization", "Bearer " + token))
+                .andExpect(status().isNoContent());
+        Map<String, Object> row = jdbcTemplate.queryForMap(
+                "SELECT email, full_name, phone_number, is_active FROM users WHERE id = ?", customerId);
+        assertEquals("deleted-" + customerId + "@deleted.invalid", row.get("email"));
+        assertNull(row.get("full_name"));
+        assertNull(row.get("phone_number"));
+        assertEquals(false, row.get("is_active"));
+        assertEquals(0, rowsOf("user_addresses", customerId));
+        assertEquals(0, rowsOf("user_cart_items", customerId));
+
+        mockMvc.perform(get("/api/v1/users/me").header("Authorization", "Bearer " + token))
+                .andExpect(status().is4xxClientError());
+    }
+
+    private int rowsOf(String table, UUID userId) {
+        Integer count = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM " + table + " WHERE user_id = ?", Integer.class, userId);
+        return count != null ? count : 0;
     }
 
     private void stubSupabaseJwt(String token, UUID customerId, String email, String fullName) {

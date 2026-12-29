@@ -40,6 +40,8 @@ public interface RefundRequestRepository extends JpaRepository<RefundRequest, UU
 
     boolean existsByOrderIdAndStatusIn(UUID orderId, Collection<RefundStatus> statuses);
 
+    boolean existsByCustomerIdAndStatusIn(UUID customerId, Collection<RefundStatus> statuses);
+
     Optional<RefundRequest> findByPayoutReference(String payoutReference);
 
     long countByStatus(RefundStatus status);

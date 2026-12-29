@@ -217,7 +217,12 @@ public class ProductServiceImpl implements ProductService {
                 .and(ProductSpecification.isFeatured(filter.getIsFeatured()))
                 .and(ProductSpecification.minPrice(filter.getMinPrice()))
                 .and(ProductSpecification.maxPrice(filter.getMaxPrice()))
-                .and(ProductSpecification.hasSizes(filter.getSizes(), publicAccess));
+                .and(ProductSpecification.hasVariant(
+                        filter.getSizes(),
+                        filter.getColors(),
+                        Boolean.TRUE.equals(filter.getInStock()),
+                        publicAccess
+                ));
 
         if (publicAccess) {
             specification = specification.and(ProductSpecification.isActive(true));
@@ -551,6 +556,11 @@ public class ProductServiceImpl implements ProductService {
     @Override
     public List<String> getAvailableSizes() {
         return productVariantRepository.findAllAvailableSizes();
+    }
+
+    @Override
+    public List<String> getAvailableColors() {
+        return productVariantRepository.findAllAvailableColors();
     }
 
     @Override

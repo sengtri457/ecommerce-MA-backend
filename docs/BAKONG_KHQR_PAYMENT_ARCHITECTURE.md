@@ -50,7 +50,7 @@ When a payment is confirmed after its order was `CANCELLED`, the payment becomes
 | `BAKONG_MERCHANT_ID` | `bakong.khqr.merchant-id` | *(empty)* | Merchant ID for `MERCHANT` accounts |
 | `BAKONG_ACQUIRING_BANK` | `bakong.khqr.acquiring-bank` | *(empty)* | Acquiring bank for `MERCHANT` accounts |
 | `BAKONG_KHQR_EXPIRY_MINUTES` | `bakong.khqr.expiry-minutes` | `5` | Default QR validity window in minutes |
-| `BAKONG_DEEP_LINK_BASE_URL` | `bakong.khqr.deep-link-base-url` | *(empty)* | Optional base URL for KHQR deep links |
+| `BAKONG_DEEP_LINK_BASE_URL` | `bakong.khqr.deep-link-base-url` | *(empty)* | Optional base URL for KHQR deep links. When empty, the backend asks Bakong for a link (`/v1/generate_deeplink_by_qr`, 3 s limit); without an answer `deepLink` is `null` |
 
 ## 5. Dual Payment Methods (`BAKONG_KHQR` + `CASH_ON_DELIVERY`) & Runtime Toggling
 

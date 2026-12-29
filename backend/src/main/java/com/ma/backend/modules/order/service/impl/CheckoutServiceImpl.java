@@ -2,6 +2,7 @@ package com.ma.backend.modules.order.service.impl;
 
 import com.ma.backend.common.exception.BadRequestException;
 import com.ma.backend.common.exception.ConflictException;
+import com.ma.backend.common.exception.PaymentVerificationMismatchException;
 import com.ma.backend.common.exception.ResourceNotFoundException;
 import com.ma.backend.common.exception.UnauthorizedException;
 import com.ma.backend.config.ShippingPolicyProperties;
@@ -36,6 +37,7 @@ import com.ma.backend.modules.payment.enums.PaymentMethod;
 import com.ma.backend.modules.payment.enums.PaymentStatus;
 import com.ma.backend.modules.payment.repository.PaymentStatusHistoryRepository;
 import com.ma.backend.modules.payment.repository.PaymentTransactionRepository;
+import com.ma.backend.modules.payment.service.BakongPaymentService;
 import com.ma.backend.modules.promotion.dto.AppliedPromotionResult;
 import com.ma.backend.modules.promotion.service.PromotionService;
 import com.ma.backend.modules.user.entity.User;
@@ -82,6 +84,7 @@ public class CheckoutServiceImpl implements CheckoutService {
     private final RefundProperties refundProperties;
     private final PaymentTransactionRepository paymentTransactionRepository;
     private final PaymentStatusHistoryRepository paymentStatusHistoryRepository;
+    private final BakongPaymentService bakongPaymentService;
 
     @Override
     @Transactional(readOnly = true)
@@ -150,10 +153,7 @@ public class CheckoutServiceImpl implements CheckoutService {
         Optional<Order> existingOrder = orderRepository.findByCustomerIdAndIdempotencyKey(userId, idempotencyKey);
         if (existingOrder.isPresent()) {
             Order existing = existingOrder.get();
-            String existingPromoCode = existing.getPromotionId() != null
-                    ? promotionService.resolveCodeById(existing.getPromotionId())
-                    : null;
-            return toOrderResponse(existing, existingPromoCode);
+            return toOrderResponse(existing, resolvePromoCode(existing));
         }
 
         UserAddress address = loadOwnedValidAddress(request.getShippingAddressId(), userId);
@@ -262,6 +262,77 @@ public class CheckoutServiceImpl implements CheckoutService {
         cartItemRepository.deleteAll(selectedItems);
 
         return toOrderResponse(savedOrder, appliedPromoCode);
+    }
+
+    // shortcut: a QR saved before the switch can still be paid until it expires, and the store must refund that by hand;
+    // upgrade when Bakong offers a way to cancel a QR.
+    @Override
+    @Transactional(noRollbackFor = PaymentVerificationMismatchException.class)
+    public CheckoutOrderResponse switchToCashOnDelivery(UUID orderId) {
+        UUID userId = currentUserService.getUserId();
+        User customer = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found."));
+        verifyActive(customer);
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .filter(found -> found.getCustomer().getId().equals(userId))
+                .orElseThrow(() -> new ResourceNotFoundException("Order not found."));
+
+        if (PaymentMethod.CASH_ON_DELIVERY.name().equalsIgnoreCase(order.getPaymentMethod())) {
+            return toOrderResponse(order, resolvePromoCode(order));
+        }
+        if (order.getStatus() != OrderStatus.PAYMENT_PENDING
+                || (order.getKhqrExpiresAt() != null && !order.getKhqrExpiresAt().isAfter(Instant.now()))) {
+            throw new ConflictException("This order is no longer waiting for payment.");
+        }
+        resolveAndValidatePaymentMethod(PaymentMethod.CASH_ON_DELIVERY.name());
+
+        List<PaymentTransaction> payments = paymentTransactionRepository.findByOrderIdForUpdate(orderId);
+        // Without this check a customer who has just paid the QR would be charged again at the door.
+        if (!payments.isEmpty() && bakongPaymentService.confirmPaidBeforeExpiry(orderId)) {
+            return toOrderResponse(order, resolvePromoCode(order));
+        }
+        payments.stream()
+                .filter(payment -> payment.getStatus() == PaymentStatus.PENDING)
+                .forEach(this::closeKhqrPayment);
+        // Only one payment per order may be pending, so the old one must be closed in the database first.
+        paymentTransactionRepository.flush();
+
+        inventoryReservationService.consumeByOrderId(orderId);
+        order.setPaymentMethod(PaymentMethod.CASH_ON_DELIVERY.name());
+        order.setKhqrExpiresAt(null);
+        order.setStatus(OrderStatus.PROCESSING);
+        Order saved = orderRepository.save(order);
+
+        OrderStatusHistory history = new OrderStatusHistory();
+        history.setOrder(saved);
+        history.setFromStatus(OrderStatus.PAYMENT_PENDING.name());
+        history.setToStatus(OrderStatus.PROCESSING.name());
+        history.setChangedBy(customer);
+        history.setNote("Customer switched to Cash on Delivery; awaiting fulfillment");
+        orderStatusHistoryRepository.save(history);
+
+        createPendingCodPayment(saved);
+        return toOrderResponse(saved, resolvePromoCode(saved));
+    }
+
+    private void closeKhqrPayment(PaymentTransaction payment) {
+        String reason = "Customer switched to Cash on Delivery";
+        payment.setStatus(PaymentStatus.FAILED);
+        payment.setFailedAt(Instant.now());
+        payment.setFailureReason(reason);
+        paymentTransactionRepository.save(payment);
+
+        PaymentStatusHistory history = new PaymentStatusHistory();
+        history.setPayment(payment);
+        history.setFromStatus(PaymentStatus.PENDING.name());
+        history.setToStatus(PaymentStatus.FAILED.name());
+        history.setSource("SWITCHED_TO_COD");
+        history.setNote(reason);
+        paymentStatusHistoryRepository.save(history);
+    }
+
+    private String resolvePromoCode(Order order) {
+        return order.getPromotionId() != null ? promotionService.resolveCodeById(order.getPromotionId()) : null;
     }
 
     private PaymentMethod resolveAndValidatePaymentMethod(String requestedMethod) {

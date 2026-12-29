@@ -63,6 +63,17 @@ public interface ProductVariantRepository extends
     List<String> findAllAvailableSizes();
 
     @Query("""
+            SELECT DISTINCT pv.colorName
+            FROM ProductVariant pv
+            WHERE pv.isActive = true
+              AND pv.deletedAt IS NULL
+              AND pv.product.isActive = true
+              AND pv.product.deletedAt IS NULL
+            ORDER BY pv.colorName ASC
+            """)
+    List<String> findAllAvailableColors();
+
+    @Query("""
             SELECT COUNT(pv)
             FROM ProductVariant pv
             WHERE pv.isActive = true

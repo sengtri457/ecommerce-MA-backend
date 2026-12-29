@@ -104,6 +104,9 @@ Example `GET /api/v1/catalog/departments` (`200 OK`):
 | `GET` | `/api/v1/catalog/departments/{departmentId}/products` | `UUID` | `size` (int, default `4`, min `1`) | Implemented |
 | `GET` | `/api/v1/catalog/products/homepage` | — | `size` (int, default `4`, min `1`) | Implemented |
 | `GET` | `/api/v1/catalog/sizes` | — | Distinct available variant sizes | Implemented |
+| `GET` | `/api/v1/catalog/colors` | — | Distinct available variant color names | Implemented |
+
+`GET /api/v1/catalog/products` also accepts `sizes`, `colors` (repeat the parameter for several values, exact color names) and `inStock=true`. One variant has to match all of them.
 
 Example `GET /api/v1/catalog/products/{id}` (`200 OK`):
 ```json
@@ -146,6 +149,9 @@ Example `GET /api/v1/catalog/products/{id}` (`200 OK`):
 |---|---|---|---|---|
 | `GET` | `/api/v1/users/me` | — | `200 OK` (`SuccessResponse<UserResponse>` including `ordersCount`, `wishlistCount`, `addressesCount`) | Implemented |
 | `PUT` | `/api/v1/users/me` | `UserProfileUpdateRequest` (`fullName`, `phoneNumber`, `avatarUrl`) | `200 OK` (`SuccessResponse<UserResponse>`) | Implemented |
+| `DELETE` | `/api/v1/users/me` | — | `204 No Content`; `409` (`ACCOUNT_HAS_OPEN_ORDERS`, `ACCOUNT_HAS_OPEN_REFUNDS`); `503` (`ACCOUNT_DELETION_UNAVAILABLE`, nothing changed) | Implemented |
+
+`DELETE /api/v1/users/me` removes the Supabase sign-in, addresses, bag, wishlist and viewed products, and clears the email, name, phone and avatar. Orders (with their delivery address), refunds and reviews stay. It needs `SUPABASE_SERVICE_ROLE_KEY`. Staff accounts are refused.
 
 Example `PUT /api/v1/users/me` request & `200 OK` response:
 ```json
@@ -294,6 +300,9 @@ Example `POST /api/v1/address` request (`AddressRequest`):
 | `GET` | `/api/v1/orders` | — | `OrderFilterRequest` + `Pageable` -> `200 OK` (`PaginationResponse<List<OrderSummaryResponse>>`) | Implemented |
 | `GET` | `/api/v1/orders/{orderId}` | `UUID` | `200 OK` (`SuccessResponse<OrderDetailResponse>`) | Implemented |
 | `POST` | `/api/v1/orders/{orderId}/cancel` | `UUID` | Optional `OrderActionNoteRequest` (`PAYMENT_PENDING` only) -> `200 OK` | Implemented |
+| `POST` | `/api/v1/orders/{orderId}/pay-on-delivery` | `UUID` | No body -> `200 OK` (`SuccessResponse<CheckoutOrderResponse>`) | Implemented |
+
+`pay-on-delivery` changes an unpaid KHQR order to `CASH_ON_DELIVERY` (`PROCESSING`). It asks Bakong first: if the QR was already paid, the response is the `PAID` KHQR order, and if Bakong cannot answer it returns `503` and changes nothing. A QR saved before the switch can still be paid until it expires; refund such a payment by hand.
 
 ### 2.11 Admin Orders (`AdminOrderController`) — `ROLE_ADMIN` Only
 

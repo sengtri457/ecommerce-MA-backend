@@ -1,10 +1,17 @@
 package com.ma.backend.modules.user.service.impl;
 
 import com.ma.backend.common.exception.BadRequestException;
+import com.ma.backend.common.exception.ConflictException;
 import com.ma.backend.common.exception.ResourceNotFoundException;
 import com.ma.backend.common.exception.UnauthorizedException;
 import com.ma.backend.modules.address.repository.UserAddressRepository;
+import com.ma.backend.modules.cart.repository.CartItemRepository;
+import com.ma.backend.modules.order.enums.OrderStatus;
 import com.ma.backend.modules.order.repository.OrderRepository;
+import com.ma.backend.modules.payment.enums.RefundStatus;
+import com.ma.backend.modules.payment.repository.RefundRequestRepository;
+import com.ma.backend.modules.recommendation.repository.UserProductViewRepository;
+import com.ma.backend.modules.user.client.SupabaseAuthAdminClient;
 import com.ma.backend.modules.user.dto.request.AdminUserFilterRequest;
 import com.ma.backend.modules.user.dto.request.AdminUserRoleUpdateRequest;
 import com.ma.backend.modules.user.dto.request.AdminUserStatusUpdateRequest;
@@ -37,12 +44,21 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class UserServiceImpl implements UserService {
 
+    private static final List<OrderStatus> FINISHED_ORDER_STATUSES =
+            List.of(OrderStatus.DELIVERED, OrderStatus.CANCELLED, OrderStatus.REFUNDED);
+    private static final List<RefundStatus> OPEN_REFUND_STATUSES =
+            List.of(RefundStatus.REQUESTED, RefundStatus.APPROVED);
+
     private final UserRepository userRepository;
     private final OrderRepository orderRepository;
     private final WishlistRepository wishlistRepository;
     private final UserAddressRepository userAddressRepository;
     private final UserMapper userMapper;
     private final CurrentUserService currentUserService;
+    private final CartItemRepository cartItemRepository;
+    private final UserProductViewRepository userProductViewRepository;
+    private final RefundRequestRepository refundRequestRepository;
+    private final SupabaseAuthAdminClient supabaseAuthAdminClient;
 
     @Override
     @Transactional(readOnly = true)
@@ -60,6 +76,50 @@ public class UserServiceImpl implements UserService {
         user.setAvatarUrl(normalizeNullable(request.getAvatarUrl()));
         User saved = userRepository.save(user);
         return enrichProfileCounts(userMapper.toResponse(saved), saved.getId());
+    }
+
+    @Override
+    @Transactional
+    public void deleteCurrentUserAccount() {
+        // Placing an order locks the same row, so no order can slip in while the account is being deleted.
+        User user = userRepository.findByIdForUpdate(currentUserService.getUserId())
+                .orElseThrow(() -> new ResourceNotFoundException("User not found."));
+        if (!user.isActive()) {
+            throw new UnauthorizedException("User account is inactive.");
+        }
+        if (user.getRole() != Role.ROLE_CUSTOMER) {
+            throw new BadRequestException("Staff accounts cannot be deleted from the shop.");
+        }
+        UUID userId = user.getId();
+        if (orderRepository.existsByCustomerIdAndStatusNotIn(userId, FINISHED_ORDER_STATUSES)) {
+            throw new ConflictException(
+                    "ACCOUNT_HAS_OPEN_ORDERS",
+                    "You still have an order in progress. Cancel it or wait until it is delivered, then delete your account."
+            );
+        }
+        if (refundRequestRepository.existsByCustomerIdAndStatusIn(userId, OPEN_REFUND_STATUSES)) {
+            throw new ConflictException(
+                    "ACCOUNT_HAS_OPEN_REFUNDS",
+                    "You still have a refund in progress. Wait until it is finished, then delete your account."
+            );
+        }
+
+        cartItemRepository.deleteByUserId(userId);
+        wishlistRepository.deleteByIdUserId(userId);
+        userAddressRepository.deleteByUserId(userId);
+        userProductViewRepository.deleteByIdUserId(userId);
+
+        // The row stays because orders and refunds point to it.
+        user.setEmail("deleted-" + userId + "@deleted.invalid");
+        user.setFullName(null);
+        user.setPhoneNumber(null);
+        user.setAvatarUrl(null);
+        user.setActive(false);
+        userRepository.saveAndFlush(user);
+
+        // Last, because it cannot be rolled back. If it fails, everything above is undone.
+        supabaseAuthAdminClient.deleteUser(userId);
+        log.info("AUDIT user_account_deleted userId={}", userId);
     }
 
     private UserResponse enrichProfileCounts(UserResponse response, UUID userId) {
