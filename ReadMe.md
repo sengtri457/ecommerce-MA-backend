@@ -39,6 +39,7 @@ Spring Boot 4 (Java 21) modular monolith backend with PostgreSQL/PostGIS, Flyway
 
 - [REST API Contract & Implementation Reference](docs/API_CONTRACT_AND_DATABASE_SCHEMA.md)
 - [Identity Lifecycle & User Provisioning](docs/IDENTITY_AND_USER_PROVISIONING.md)
+- [Google Account Login End-to-End Guide](docs/GOOGLE_LOGIN_END_TO_END_GUIDE.md)
 - [Database Migration & Constraint Verification](docs/DATABASE_MIGRATION_AND_CONSTRAINT_VERIFICATION.md)
 - [Inventory Reservation & Concurrency Architecture](docs/INVENTORY_RESERVATION_ARCHITECTURE.md)
 - [Order Lifecycle & State Machine](docs/ORDER_LIFECYCLE_STATE_MACHINE.md)
@@ -76,6 +77,8 @@ cd backend
 | `DB_USERNAME` | Compose, `local` | `ma_admin` | Local PostgreSQL username |
 | `DB_PASSWORD` | Compose, `local` | `ma_secret_password_2026` | Local PostgreSQL password (dev-only default) |
 | `SUPABASE_PROJECT_REF` | `supabase` | `your-project-ref` | Supabase project reference for JWKS/issuer URLs |
+| `SUPABASE_JWS_ALGORITHMS` | `supabase` | `ES256` | Allowed JWT signing algorithm(s) (keep non-blank; blank falls back to `RS256`) |
+| `SUPABASE_JWT_AUDIENCES` | `supabase` | `authenticated` | Expected JWT `aud` claim(s) (keep non-blank; blank skips audience check) |
 | `SUPABASE_URL` | `supabase` | `https://your-project-ref.supabase.co` | Supabase base URL for Storage API |
 | `SUPABASE_SERVICE_ROLE_KEY` | `supabase` | *(required secret)* | Supabase service role key for Storage |
 | `SUPABASE_DB_HOST` | `supabase` | `aws-0-ap-southeast-1.pooler.supabase.com` | Supabase PostgreSQL host |

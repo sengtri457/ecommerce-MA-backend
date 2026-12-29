@@ -78,6 +78,14 @@ Mobile clients connect using `app.security.mode=supabase-jwt` (`--spring.profile
    - **Authenticated (`Bearer <JWT>`):** Profile, addresses, wishlist, bag, promo validation, product review submission (`/reviews/me`, `POST/PUT/DELETE`), checkout, orders, Bakong KHQR, and refunds.
 5. **Local `dev-basic` Note:** Customer-owned routes extract a UUID from `Principal.getName()` via `CurrentUserService`. Because default `dev-basic` username `customer` is not a UUID, always test authenticated mobile flows using the `supabase` profile with real Supabase JWTs.
 
+### 3.1 Google Sign-In (Android & iOS)
+
+Native mobile Google Sign-In uses `google_sign_in` + `crypto` (cryptographic `rawNonce` / SHA-256 `hashedNonce`) exchanged via `supabase.auth.signInWithIdToken(provider: OAuthProvider.google, idToken: ..., nonce: rawNonce)`. Immediately call `GET /api/v1/users/me` after sign-in to hydrate the customer profile, `authProvider`, and `linkedProviders`.
+
+- **UI rule:** Hide **"Change Password"** in account/profile settings when `!user.linkedProviders.contains('EMAIL')` (Google-only accounts have no Supabase password).
+- **Dual sign-out:** Call both `googleSignIn.signOut()` and `supabase.auth.signOut()`.
+- **Full setup runbook:** See [`GOOGLE_LOGIN_END_TO_END_GUIDE.md`](GOOGLE_LOGIN_END_TO_END_GUIDE.md) for Google Cloud Console OAuth Client IDs, SHA-1 setup, iOS `Info.plist`, complete `GoogleAuthService` Dart snippet, Apple App Store Guideline 4.8 note, and troubleshooting.
+
 ---
 
 ## 4. Response Envelopes & HTTP Error Handling

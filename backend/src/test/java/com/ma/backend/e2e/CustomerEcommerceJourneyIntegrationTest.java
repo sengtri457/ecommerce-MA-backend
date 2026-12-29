@@ -55,6 +55,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -1233,6 +1234,99 @@ class CustomerEcommerceJourneyIntegrationTest {
 
         mockMvc.perform(get("/api/v1/users/me").header("Authorization", "Bearer " + token))
                 .andExpect(status().is4xxClientError());
+    }
+
+    @Test
+    void googleOAuthProvisioningEditPreservationAndDeletionReSignupJourney() throws Exception {
+        UUID userId1 = UUID.randomUUID();
+        String token1 = "token-google-1";
+        String email = "lina.google@gmail.com";
+        String avatarUrl = "https://lh3.googleusercontent.com/a/lina";
+
+        Jwt googleJwt1 = Jwt.withTokenValue(token1)
+                .header("alg", "ES256")
+                .subject(userId1.toString())
+                .claim("email", email)
+                .claim("app_metadata", Map.of("provider", "google", "providers", List.of("google")))
+                .claim("user_metadata", Map.of(
+                        "full_name", "Lina Google",
+                        "picture", avatarUrl,
+                        "email_verified", true,
+                        "role", "ROLE_ADMIN"
+                ))
+                .issuedAt(Instant.now().minusSeconds(60))
+                .expiresAt(Instant.now().plusSeconds(3600))
+                .build();
+        when(jwtDecoder.decode(token1)).thenReturn(googleJwt1);
+
+        // First login provisions Google customer with server-controlled ROLE_CUSTOMER
+        mockMvc.perform(get("/api/v1/users/me")
+                        .header("Authorization", "Bearer " + token1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.id").value(userId1.toString()))
+                .andExpect(jsonPath("$.payload.authProvider").value("GOOGLE"))
+                .andExpect(jsonPath("$.payload.linkedProviders[0]").value("GOOGLE"))
+                .andExpect(jsonPath("$.payload.fullName").value("Lina Google"))
+                .andExpect(jsonPath("$.payload.avatarUrl").value(avatarUrl))
+                .andExpect(jsonPath("$.payload.role").value("ROLE_CUSTOMER"));
+
+        // Privilege escalation via user_metadata.role is blocked
+        mockMvc.perform(get("/api/v1/admin/users")
+                        .header("Authorization", "Bearer " + token1))
+                .andExpect(status().isForbidden());
+
+        // Customer edits display name; subsequent login preserves user edit
+        mockMvc.perform(put("/api/v1/users/me")
+                        .header("Authorization", "Bearer " + token1)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "fullName": "Lina Edited"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.fullName").value("Lina Edited"));
+
+        mockMvc.perform(get("/api/v1/users/me")
+                        .header("Authorization", "Bearer " + token1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.fullName").value("Lina Edited"));
+
+        // Account deletion removes Supabase auth user and deactivates/anonymizes local row
+        doNothing().when(supabaseAuthAdminClient).deleteUser(userId1);
+        mockMvc.perform(delete("/api/v1/users/me")
+                        .header("Authorization", "Bearer " + token1))
+                .andExpect(status().isNoContent());
+        verify(supabaseAuthAdminClient).deleteUser(userId1);
+
+        mockMvc.perform(get("/api/v1/users/me")
+                        .header("Authorization", "Bearer " + token1))
+                .andExpect(status().isUnauthorized());
+
+        // Re-signup with the same Gmail and a new Supabase user ID provisions cleanly
+        UUID userId2 = UUID.randomUUID();
+        String token2 = "token-google-2";
+        Jwt googleJwt2 = Jwt.withTokenValue(token2)
+                .header("alg", "ES256")
+                .subject(userId2.toString())
+                .claim("email", email)
+                .claim("app_metadata", Map.of("provider", "google", "providers", List.of("google")))
+                .claim("user_metadata", Map.of(
+                        "full_name", "Lina Google",
+                        "picture", avatarUrl,
+                        "email_verified", true
+                ))
+                .issuedAt(Instant.now().minusSeconds(60))
+                .expiresAt(Instant.now().plusSeconds(3600))
+                .build();
+        when(jwtDecoder.decode(token2)).thenReturn(googleJwt2);
+
+        mockMvc.perform(get("/api/v1/users/me")
+                        .header("Authorization", "Bearer " + token2))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.id").value(userId2.toString()))
+                .andExpect(jsonPath("$.payload.authProvider").value("GOOGLE"))
+                .andExpect(jsonPath("$.payload.active").value(true));
     }
 
     @Test

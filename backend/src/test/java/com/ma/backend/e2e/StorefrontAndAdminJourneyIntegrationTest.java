@@ -27,10 +27,14 @@ import tools.jackson.databind.ObjectMapper;
 import javax.sql.DataSource;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -711,6 +715,66 @@ class StorefrontAndAdminJourneyIntegrationTest {
                 .andExpect(jsonPath("$.payload[0].grossRevenue").value(120.00));
     }
 
+    @Test
+    void adminUsersFilterByAuthProviderMatchesPrimaryAndLinkedGoogleUsers() throws Exception {
+        UUID adminId = UUID.randomUUID();
+        UUID emailOnlyId = UUID.randomUUID();
+        UUID googleOnlyId = UUID.randomUUID();
+        UUID linkedId = UUID.randomUUID();
+        String adminToken = "auth-filter-admin-token";
+
+        stubJwt(adminToken, adminId, "admin.filter@example.com");
+        insertUserWithProviders(adminId, "admin.filter@example.com", "Filter Admin", "ROLE_ADMIN", "EMAIL", "EMAIL");
+        insertUserWithProviders(emailOnlyId, "email.only@example.com", "Email Shopper", "ROLE_CUSTOMER", "EMAIL", "EMAIL");
+        insertUserWithProviders(googleOnlyId, "google.only@gmail.com", "Google Shopper", "ROLE_CUSTOMER", "GOOGLE", "GOOGLE");
+        insertUserWithProviders(linkedId, "linked@gmail.com", "Linked Shopper", "ROLE_CUSTOMER", "EMAIL", "EMAIL,GOOGLE");
+
+        MvcResult googleFilterResult = mockMvc.perform(get("/api/v1/admin/users")
+                        .param("authProvider", "GOOGLE")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(2))
+                .andReturn();
+
+        JsonNode googlePayload = objectMapper.readTree(googleFilterResult.getResponse().getContentAsString()).path("payload");
+        Set<String> googleIds = new HashSet<>();
+        Map<String, JsonNode> googleUsersById = new HashMap<>();
+        for (JsonNode userNode : googlePayload) {
+            String id = userNode.path("id").asString();
+            googleIds.add(id);
+            googleUsersById.put(id, userNode);
+        }
+        assertTrue(googleIds.contains(googleOnlyId.toString()));
+        assertTrue(googleIds.contains(linkedId.toString()));
+        assertFalse(googleIds.contains(emailOnlyId.toString()));
+        assertFalse(googleIds.contains(adminId.toString()));
+
+        assertEquals("GOOGLE", googleUsersById.get(googleOnlyId.toString()).path("authProvider").asString());
+        Set<String> linkedProviderTokens = new HashSet<>();
+        for (JsonNode providerNode : googleUsersById.get(linkedId.toString()).path("linkedProviders")) {
+            linkedProviderTokens.add(providerNode.asString());
+        }
+        assertTrue(linkedProviderTokens.contains("EMAIL"));
+        assertTrue(linkedProviderTokens.contains("GOOGLE"));
+
+        MvcResult emailFilterResult = mockMvc.perform(get("/api/v1/admin/users")
+                        .param("authProvider", "EMAIL")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(3))
+                .andReturn();
+
+        JsonNode emailPayload = objectMapper.readTree(emailFilterResult.getResponse().getContentAsString()).path("payload");
+        Set<String> emailIds = new HashSet<>();
+        for (JsonNode userNode : emailPayload) {
+            emailIds.add(userNode.path("id").asString());
+        }
+        assertTrue(emailIds.contains(adminId.toString()));
+        assertTrue(emailIds.contains(emailOnlyId.toString()));
+        assertTrue(emailIds.contains(linkedId.toString()));
+        assertFalse(emailIds.contains(googleOnlyId.toString()));
+    }
+
     private void stubJwt(String tokenValue, UUID userId, String email) {
         Jwt jwt = Jwt.withTokenValue(tokenValue)
                 .header("alg", "ES256")
@@ -726,6 +790,20 @@ class StorefrontAndAdminJourneyIntegrationTest {
         jdbcTemplate.update(
                 "INSERT INTO users (id, email, full_name, role, is_active) VALUES (?, ?, ?, ?, ?)",
                 id, email, fullName, role, true
+        );
+    }
+
+    private void insertUserWithProviders(
+            UUID id,
+            String email,
+            String fullName,
+            String role,
+            String authProvider,
+            String linkedProviders
+    ) {
+        jdbcTemplate.update(
+                "INSERT INTO users (id, email, full_name, role, auth_provider, linked_providers, is_active) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                id, email, fullName, role, authProvider, linkedProviders, true
         );
     }
 

@@ -15,7 +15,7 @@
 - **Health & Info:** `GET /actuator/health`, `GET /actuator/info` (public)
 - **Authentication:**
   - `local` / `default` profile (`app.security.mode=dev-basic`): HTTP Basic dev users (`admin`, `customer`, `staff`). Note that user-owned endpoints calling `CurrentUserService.getUserId()` require a UUID principal.
-  - `supabase` profile (`app.security.mode=supabase-jwt`): Bearer JWT issued by Supabase Auth (`Authorization: Bearer <SUPABASE_JWT>`, ES256 JWKS verification). Authorities are loaded exclusively from `public.users.role` in PostgreSQL.
+  - `supabase` profile (`app.security.mode=supabase-jwt`): Bearer JWT issued by Supabase Auth (`Authorization: Bearer <SUPABASE_JWT>`, ES256 JWKS verification + `aud=authenticated` validation). Supports Email/Password and Google OAuth/OIDC sign-in through Supabase Auth (see [`GOOGLE_LOGIN_END_TO_END_GUIDE.md`](GOOGLE_LOGIN_END_TO_END_GUIDE.md)). Authorities are loaded exclusively from `public.users.role` in PostgreSQL.
 - **Roles:** `ROLE_ADMIN`, `ROLE_STAFF`, `ROLE_COURIER`, `ROLE_CUSTOMER`
 - **Identifier Types:**
   - **`Product` (`products.id`):** `Integer` (`SERIAL`), alongside a secondary `uuidId` (`UUID`).
@@ -175,6 +175,8 @@ Example `PUT /api/v1/users/me` request & `200 OK` response:
     "avatarUrl": "https://cdn.example.com/avatar.png",
     "tier": "Member",
     "role": "ROLE_CUSTOMER",
+    "authProvider": "EMAIL",
+    "linkedProviders": ["EMAIL"],
     "active": true,
     "ordersCount": 2,
     "wishlistCount": 3,
@@ -215,6 +217,8 @@ Example `POST /api/v1/address` request (`AddressRequest`):
 ```
 
 ### 2.5 Admin Users (`AdminUserController`) — `ROLE_ADMIN` Only
+
+`AdminUserFilterRequest` supports optional `searchTerm`, `role`, `active`, and `authProvider` (`EMAIL`, `GOOGLE`, `OTHER`). Filtering by `authProvider` matches either the user's primary `auth_provider` column or comma-delimited membership in `linked_providers` (so `authProvider=GOOGLE` returns both Google-only and `EMAIL,GOOGLE` linked users).
 
 | Method | Path | ID Type | Request / Response | Status |
 |---|---|---|---|---|
