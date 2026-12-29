@@ -1,5 +1,6 @@
 package com.ma.backend.modules.user.dto.response;
 
+import com.ma.backend.modules.user.enums.AuthProvider;
 import com.ma.backend.modules.user.enums.Role;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -7,6 +8,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 @Data
@@ -21,6 +23,8 @@ public class UserResponse {
     private String avatarUrl;
     private String tier;
     private Role role;
+    private AuthProvider authProvider;
+    private List<String> linkedProviders;
     private boolean active;
     private Long ordersCount;
     private Long wishlistCount;

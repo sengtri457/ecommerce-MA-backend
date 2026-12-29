@@ -2,12 +2,15 @@ package com.ma.backend.modules.user.controller;
 
 import com.ma.backend.common.exception.GlobalExceptionHandler;
 import com.ma.backend.common.exception.UnauthorizedException;
+import com.ma.backend.modules.user.dto.request.AdminUserFilterRequest;
 import com.ma.backend.modules.user.dto.response.UserResponse;
+import com.ma.backend.modules.user.enums.AuthProvider;
 import com.ma.backend.modules.user.enums.Role;
 import com.ma.backend.modules.user.service.UserService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.PageImpl;
@@ -18,12 +21,14 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -165,5 +170,31 @@ class UserControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalElements").value(1))
                 .andExpect(jsonPath("$.payload[0].email").value("buyer@test.com"));
+    }
+
+    @Test
+    void adminListUsersSupportsAuthProviderFilterAndReturnsProviderFields() throws Exception {
+        UUID userId = UUID.randomUUID();
+        UserResponse user = UserResponse.builder()
+                .id(userId)
+                .email("google.buyer@gmail.com")
+                .role(Role.ROLE_CUSTOMER)
+                .authProvider(AuthProvider.GOOGLE)
+                .linkedProviders(List.of("GOOGLE"))
+                .active(true)
+                .build();
+
+        when(userService.getAdminUsers(any(), any()))
+                .thenReturn(new PageImpl<>(List.of(user), PageRequest.of(0, 20), 1));
+
+        mockMvc.perform(get("/api/v1/admin/users").param("authProvider", "GOOGLE"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload[0].authProvider").value("GOOGLE"))
+                .andExpect(jsonPath("$.payload[0].linkedProviders[0]").value("GOOGLE"));
+
+        ArgumentCaptor<AdminUserFilterRequest> filterCaptor =
+                ArgumentCaptor.forClass(AdminUserFilterRequest.class);
+        verify(userService).getAdminUsers(filterCaptor.capture(), any());
+        assertEquals(AuthProvider.GOOGLE, filterCaptor.getValue().getAuthProvider());
     }
 }
