@@ -17,6 +17,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
 import java.util.UUID;
 
 @RestController
@@ -26,6 +27,16 @@ import java.util.UUID;
 public class AdminCatalogController {
 
     private final CatalogService catalogService;
+
+    @GetMapping("/taxonomy/tree")
+    public ResponseEntity<SuccessResponse<List<DepartmentResponse>>> getTaxonomyTree() {
+        return ResponseEntity.ok(
+                ApiResponseUtil.success(
+                        "Taxonomy tree retrieved successfully",
+                        catalogService.getTaxonomyTree()
+                )
+        );
+    }
 
     @PostMapping("/departments")
     public ResponseEntity<SuccessResponse<DepartmentResponse>> createDepartment(

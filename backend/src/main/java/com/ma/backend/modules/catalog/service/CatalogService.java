@@ -17,6 +17,7 @@ public interface CatalogService {
     DepartmentResponse updateDepartment(UUID id, DepartmentRequest request);
     void deleteDepartment(UUID id);
     List<DepartmentResponse> getDepartments();
+    List<DepartmentResponse> getTaxonomyTree();
     void reorderDepartments(ReorderRequest request);
 
     CategoryResponse createCategory(CategoryRequest request);

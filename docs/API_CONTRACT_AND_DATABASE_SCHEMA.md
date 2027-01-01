@@ -231,6 +231,7 @@ Example `POST /api/v1/address` request (`AddressRequest`):
 
 | Method | Path | ID Type | Request / Status | Status |
 |---|---|---|---|---|
+| `GET` | `/api/v1/admin/taxonomy/tree` | — | `200 OK` -> `List<DepartmentResponse>` with nested categories and subcategories | Implemented |
 | `POST` | `/api/v1/admin/departments` | — | `DepartmentRequest` -> `201 Created` | Implemented |
 | `PUT` | `/api/v1/admin/departments/{id}` | `UUID` | `DepartmentRequest` -> `200 OK` | Implemented |
 | `DELETE` | `/api/v1/admin/departments/{id}` | `UUID` | `204 No Content` | Implemented |

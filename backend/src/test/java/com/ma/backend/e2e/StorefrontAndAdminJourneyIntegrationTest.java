@@ -716,6 +716,34 @@ class StorefrontAndAdminJourneyIntegrationTest {
     }
 
     @Test
+    void adminTaxonomyTreeNestsCategoriesAndRejectsCustomers() throws Exception {
+        UUID customerId = UUID.randomUUID();
+        UUID adminId = UUID.randomUUID();
+        stubJwt("tree-customer", customerId, "tree-customer@example.com");
+        stubJwt("tree-admin", adminId, "tree-admin@example.com");
+        insertUser(customerId, "tree-customer@example.com", "Tree Customer", "ROLE_CUSTOMER");
+        insertUser(adminId, "tree-admin@example.com", "Tree Admin", "ROLE_ADMIN");
+        jdbcTemplate.update(
+                "INSERT INTO departments (id, slug, name, display_order) VALUES (?, ?, ?, ?)",
+                UUID.randomUUID(), "men", "Men", 2
+        );
+
+        mockMvc.perform(get("/api/v1/admin/taxonomy/tree")
+                        .header("Authorization", "Bearer tree-customer"))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/v1/admin/taxonomy/tree")
+                        .header("Authorization", "Bearer tree-admin"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.payload.length()").value(2))
+                .andExpect(jsonPath("$.payload[0].slug").value("women"))
+                .andExpect(jsonPath("$.payload[0].categories[0].slug").value("outerwear"))
+                .andExpect(jsonPath("$.payload[0].categories[0].subcategories[0].slug").value("coats"))
+                .andExpect(jsonPath("$.payload[1].slug").value("men"))
+                .andExpect(jsonPath("$.payload[1].categories.length()").value(0));
+    }
+
+    @Test
     void adminUsersFilterByAuthProviderMatchesPrimaryAndLinkedGoogleUsers() throws Exception {
         UUID adminId = UUID.randomUUID();
         UUID emailOnlyId = UUID.randomUUID();

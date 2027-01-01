@@ -27,6 +27,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.*;
+import java.util.stream.Collectors;
 
 @Service
 @Transactional(readOnly = true)
@@ -102,6 +103,27 @@ public class CatalogServiceImpl implements CatalogService {
     public List<DepartmentResponse> getDepartments() {
         List<Department> departments = departmentRepository.findAllByOrderByDisplayOrderAsc();
         return departments.stream().map(departmentMapper::toResponse).toList();
+    }
+
+    @Override
+    public List<DepartmentResponse> getTaxonomyTree() {
+        Map<UUID, List<CategoryResponse>> categoriesByDepartment = categoryRepository
+                .findWithSubcategoriesByOrderByDisplayOrderAsc().stream()
+                .collect(Collectors.groupingBy(
+                        category -> category.getDepartment().getId(),
+                        Collectors.mapping(categoryMapper::toResponseWithSubcategories, Collectors.toList())
+                ));
+
+        return departmentRepository.findAllByOrderByDisplayOrderAsc().stream()
+                .map(department -> new DepartmentResponse(
+                        department.getId(),
+                        department.getSlug(),
+                        department.getName(),
+                        department.getIconUrl(),
+                        department.getDisplayOrder(),
+                        categoriesByDepartment.getOrDefault(department.getId(), List.of())
+                ))
+                .toList();
     }
 
     @Override
